@@ -14,9 +14,9 @@ import java.util.List;
  * repos : 분석/리뷰 대상 레포 풀네임 목록 (owner/repo), 비어 있으면 모든 웹훅을 차단
  */
 @Getter
-@AllArgsConstructor
 @ConstructorBinding
 @ConfigurationProperties("github")
+@AllArgsConstructor
 public class GithubProperties {
     private final String token;
     private final String login;

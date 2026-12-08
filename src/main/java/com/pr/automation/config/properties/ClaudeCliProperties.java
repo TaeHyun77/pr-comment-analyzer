@@ -7,9 +7,9 @@ import org.springframework.boot.context.properties.ConstructorBinding;
 
 // claude -p 서브프로세스 실행 설정
 @Getter
-@AllArgsConstructor
 @ConstructorBinding
 @ConfigurationProperties("claude-cli")
+@AllArgsConstructor
 public class ClaudeCliProperties {
     private final int maxAttempts; // 일시적 오류 시 최대 재시도 횟수
 

@@ -13,8 +13,8 @@ import org.springframework.web.util.DefaultUriBuilderFactory;
 
 import java.time.Duration;
 
-@Configuration
 @RequiredArgsConstructor
+@Configuration
 public class RestTemplateConfig {
     private static final Duration CONNECT_TIMEOUT = Duration.ofSeconds(5);
 

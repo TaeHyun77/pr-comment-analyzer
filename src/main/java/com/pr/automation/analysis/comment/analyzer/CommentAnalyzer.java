@@ -1,4 +1,4 @@
-package com.pr.automation.analysis.comment.agent;
+package com.pr.automation.analysis.comment.analyzer;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;

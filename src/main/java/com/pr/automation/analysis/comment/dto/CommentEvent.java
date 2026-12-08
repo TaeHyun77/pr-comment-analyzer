@@ -5,8 +5,7 @@ import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Getter;
 
-// 웹훅 페이로드에서 추출한 원본 이벤트 정보
-// CommentContext의 소스가 되는 raw 데이터 (딜리버리 ID, 커밋 SHA, 코멘트 ID/작성자/URL, 답글 부모 ID 등)
+// 웹훅 페이로드에서 뽑은 코멘트 이벤트 - 분석 맥락(CommentContext)을 만드는 원본 데이터
 @Getter
 @Builder
 @AllArgsConstructor

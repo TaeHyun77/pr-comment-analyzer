@@ -2,7 +2,7 @@ package com.pr.automation.webhook;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.pr.automation.analysis.comment.CommentService;
-import com.pr.automation.analysis.comment.CommentRepository;
+import com.pr.automation.analysis.comment.CommentAnalysisRepository;
 import com.pr.automation.analysis.comment.dto.CommentEvent;
 import com.pr.automation.config.properties.GithubProperties;
 import com.pr.automation.config.properties.CommentAnalyzerProperties;
@@ -18,12 +18,14 @@ import java.util.Optional;
 
 // 웹훅 페이로드를 파싱 및 필터링하여 분석 대상이 되는 이벤트만 골라 분석 서비스로 전달하는 클래스
 @Slf4j
-@Component
 @RequiredArgsConstructor
+@Component
 public class WebhookEventHandler {
+    private static final String EVENT_PING = "ping";
     private static final String EVENT_REVIEW_COMMENT = "pull_request_review_comment";
     private static final String EVENT_ISSUE_COMMENT = "issue_comment";
     private static final String EVENT_PULL_REQUEST_REVIEW = "pull_request_review";
+    private static final String ACTION_CREATED = "created";
     private static final String ACTION_SUBMITTED = "submitted";
     private static final String ACTION_DELETED = "deleted";
 
@@ -31,14 +33,14 @@ public class WebhookEventHandler {
     private final GithubProperties githubProperties;
     private final CommentAnalyzerProperties commentAnalyzerProperties;
     private final CommentService commentService;
-    private final CommentRepository commentRepository;
+    private final CommentAnalysisRepository commentAnalysisRepository;
     private final SlackNotifier slackNotifier;
 
     public void handle(String event, String deliveryId, byte[] rawBody) {
         log.info("웹훅 수신: event={} delivery={}", event, deliveryId);
 
         // GitHub 웹훅을 새로 생성하거나 설정을 변경하면, GitHub가 가장 먼저 딱 한 번 ping 이벤트를 보내기에 분기
-        if ("ping".equals(event)) {
+        if (EVENT_PING.equals(event)) {
             return;
         }
 
@@ -83,7 +85,7 @@ public class WebhookEventHandler {
 
         WebhookPayload payload = parsed.get();
         long commentId = payload.getComment().getId();
-        if (!commentRepository.existsById(commentId)) {
+        if (!commentAnalysisRepository.existsById(commentId)) {
             log.debug("분석한 적 없는 코멘트의 삭제 — 알림 생략: comment={} (delivery={})", commentId, deliveryId);
             return;
         }
@@ -159,7 +161,7 @@ public class WebhookEventHandler {
 
     private boolean isValidCreationEvent(WebhookPayload payload) {
         return payload != null
-                && "created".equals(payload.getAction())
+                && ACTION_CREATED.equals(payload.getAction())
                 && payload.getComment() != null
                 && payload.getRepository() != null;
     }

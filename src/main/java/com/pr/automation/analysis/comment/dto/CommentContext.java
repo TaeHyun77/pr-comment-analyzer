@@ -6,6 +6,7 @@ import lombok.Getter;
 
 import java.util.List;
 
+// 분석기에 넘기는 코멘트 하나의 분석 맥락 - PR 정보, 코멘트 위치, 파일 diff, 이전 스레드
 @Getter
 @Builder
 @AllArgsConstructor

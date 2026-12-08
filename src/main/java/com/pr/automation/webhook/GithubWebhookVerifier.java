@@ -15,8 +15,8 @@ import java.security.GeneralSecurityException;
 import java.security.MessageDigest;
 
 // GitHub에서 보낸 요청인지 검증하는 클래스
-@Component
 @RequiredArgsConstructor
+@Component
 public class GithubWebhookVerifier {
     private static final String PREFIX = "sha256=";
     private final GithubProperties githubProperties;
