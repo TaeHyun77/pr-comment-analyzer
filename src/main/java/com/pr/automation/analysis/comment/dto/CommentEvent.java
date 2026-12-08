@@ -25,6 +25,7 @@ public class CommentEvent {
     private final String prAuthor; // PR 작성자 로그인 - 스레드에서 누가 작성자 본인인지 LLM에 알려 답변 초안의 입장을 정하기 위함
 
     private final String headSha; // 코멘트 발생 시점 PR head 커밋 SHA (issue_comment면 null)
+    private final String baseSha; // PR base 커밋 SHA - headSha 기준 변경 파일 diff를 구할 때 쓴다 (review_body에만 있음)
 
     private final long commentId;
     private final String commentBody;

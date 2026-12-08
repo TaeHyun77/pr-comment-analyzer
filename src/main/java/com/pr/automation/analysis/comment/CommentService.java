@@ -21,6 +21,7 @@ import org.springframework.util.StringUtils;
 
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
@@ -43,7 +44,8 @@ public class CommentService {
         if (isAlreadyAnalyzed(event)) {
             return;
         }
-        analyzeOne(event);
+        // issue_comment는 파일 위치가 없어 변경 파일 diff를 쓰지 않는다
+        analyzeOne(event, Collections.emptyMap());
     }
 
     @Async(AsyncConfig.ANALYSIS_EXECUTOR)
@@ -64,20 +66,25 @@ public class CommentService {
             return;
         }
 
+        // 리뷰의 코멘트는 모두 같은 커밋을 보므로 변경 파일 diff를 리뷰당 한 번만 조회해 묶음끼리도 함께 쓴다
+        Map<String, String> filePatches = targets.stream().anyMatch(t -> StringUtils.hasText(t.getFilePath()))
+                ? fetchFilePatches(review.getRepoFullName(), review.getBaseSha(), review.getHeadSha())
+                : Collections.emptyMap();
+
         // 1건이면 묶을 이점이 없으므로 단건 경로를 그대로 쓴다 (단일 코멘트, 답글, 총평만 있는 리뷰)
         if (targets.size() == 1) {
-            targets.forEach(this::analyzeOne);
+            analyzeOne(targets.get(0), filePatches);
             return;
         }
         for (int from = 0; from < targets.size(); from += MAX_BATCH_SIZE) {
-            analyzeBatch(targets.subList(from, Math.min(from + MAX_BATCH_SIZE, targets.size())));
+            analyzeBatch(targets.subList(from, Math.min(from + MAX_BATCH_SIZE, targets.size())), filePatches);
         }
     }
 
-    private void analyzeOne(CommentEvent event) {
+    private void analyzeOne(CommentEvent event, Map<String, String> filePatches) {
         CommentAnalysisResult result;
         try {
-            result = runAnalysis(event);
+            result = runAnalysis(event, filePatches);
         } catch (Exception e) {
             notifyFailure(event, e);
             return;
@@ -85,13 +92,15 @@ public class CommentService {
         saveAndNotify(event, result);
     }
 
-    private void analyzeBatch(List<CommentEvent> events) {
+    private void analyzeBatch(List<CommentEvent> events, Map<String, String> filePatches) {
         CommentEvent first = events.get(0);
         Map<Long, CommentAnalysisResult> results;
         try {
             String headSha = resolveHeadSha(first);
             try (RepoCheckout checkout = repoCheckoutFactory.checkout(first.getRepoFullName(), headSha)) {
-                List<CommentContext> contexts = events.stream().map(this::buildContext).collect(Collectors.toList());
+                List<CommentContext> contexts = events.stream()
+                        .map(e -> buildContext(e, filePatches))
+                        .collect(Collectors.toList());
                 results = analysisAgent.analyzeBatch(contexts, checkout.dir());
             }
         } catch (Exception e) {
@@ -198,11 +207,11 @@ public class CommentService {
         }
     }
 
-    private CommentAnalysisResult runAnalysis(CommentEvent event) {
+    private CommentAnalysisResult runAnalysis(CommentEvent event, Map<String, String> filePatches) {
         String headSha = resolveHeadSha(event);
 
         try (RepoCheckout checkout = repoCheckoutFactory.checkout(event.getRepoFullName(), headSha)) {
-            return analysisAgent.analyze(buildContext(event), checkout.dir());
+            return analysisAgent.analyze(buildContext(event, filePatches), checkout.dir());
         }
     }
 
@@ -223,7 +232,8 @@ public class CommentService {
     }
 
     // CommentEvent를 CommentContext로 변환 - 평가 재실행 테스트가 운영과 같은 맥락 생성 경로를 쓰도록 패키지 범위로 둔다
-    CommentContext buildContext(CommentEvent e) {
+    // filePatches는 fetchFilePatches로 리뷰당 한 번 조회한 파일 경로별 diff
+    CommentContext buildContext(CommentEvent e, Map<String, String> filePatches) {
         List<String> parents = buildParentThread(e);
 
         return CommentContext.builder()
@@ -242,7 +252,7 @@ public class CommentService {
                 .originalLine(e.getOriginalLine())
                 .fileLevel(e.isFileLevel())
                 .reviewState(e.getReviewState())
-                .filePatch(fetchFilePatch(e))
+                .filePatch(filePatchOf(e, filePatches))
                 .parentComments(parents)
                 .commentAuthor(e.getCommentAuthor())
                 .commentBody(e.getCommentBody())
@@ -283,19 +293,26 @@ public class CommentService {
         return "@" + author + (isPrAuthor ? " (PR 작성자)" : "") + ": " + (body == null ? "" : body);
     }
 
-    private String fetchFilePatch(CommentEvent e) {
-        if (!StringUtils.hasText(e.getFilePath()) || !githubClient.isEnabled()) {
+    // 체크아웃과 같은 커밋(headSha) 기준의 변경 파일 diff를 파일 경로별로 모은다
+    // 조회 실패와 base·head 미확보는 빈 결과 - patch는 보조 맥락이므로 실패를 삼키고 분석을 계속함
+    Map<String, String> fetchFilePatches(String repoFullName, String baseSha, String headSha) {
+        if (!StringUtils.hasText(baseSha) || !StringUtils.hasText(headSha)) {
+            log.info("base 또는 head SHA가 없어 변경 파일 diff 조회 생략: {} base={} head={}", repoFullName, baseSha, headSha);
+            return Collections.emptyMap();
+        }
+        return githubClient.fetchChangedFiles(repoFullName, baseSha, headSha)
+                .map(files -> files.stream()
+                        .filter(f -> f.getPatch() != null)
+                        .collect(Collectors.toMap(GithubClient.ChangedFile::getFilename,
+                                GithubClient.ChangedFile::getPatch)))
+                .orElse(Collections.emptyMap());
+    }
+
+    private static String filePatchOf(CommentEvent e, Map<String, String> filePatches) {
+        if (!StringUtils.hasText(e.getFilePath())) {
             return null;
         }
-
-        // 조회 실패와 미발견 모두 null - patch는 보조 맥락이므로 실패를 삼키고 분석을 계속함
-        String patch = githubClient.fetchPullFiles(e.getRepoFullName(), e.getPrNumber())
-                .flatMap(files -> files.stream()
-                        .filter(f -> e.getFilePath().equals(f.getFilename()))
-                        .findFirst())
-                .map(GithubClient.ChangedFile::getPatch)
-                .orElse(null);
-
+        String patch = filePatches.get(e.getFilePath());
         if (patch == null) {
             log.info("파일 전체 diff 미확보(변경 목록에 없거나 patch 없음): {} #{} {}", e.getRepoFullName(), e.getPrNumber(), e.getFilePath());
         }

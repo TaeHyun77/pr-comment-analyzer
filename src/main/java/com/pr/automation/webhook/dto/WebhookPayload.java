@@ -70,7 +70,7 @@ public class WebhookPayload {
         private Long inReplyToId;
     }
 
-    // 코멘트가 달린 PR - 번호, 제목, 본문, 작성자, head 커밋
+    // 코멘트가 달린 PR - 번호, 제목, 본문, 작성자, head·base 커밋
     @Getter
     @NoArgsConstructor
     @AllArgsConstructor
@@ -79,7 +79,8 @@ public class WebhookPayload {
         private String title;
         private String body;
         private User user;
-        private Head head;
+        private Branch head;
+        private Branch base;
 
         private Boolean draft;
 
@@ -87,11 +88,11 @@ public class WebhookPayload {
         private String htmlUrl;
     }
 
-    // PR head 브랜치 - 체크아웃할 커밋 SHA
+    // PR의 head·base 브랜치 - head는 체크아웃할 커밋, base는 변경 파일 diff를 구할 비교 기준
     @Getter
     @NoArgsConstructor
     @AllArgsConstructor
-    public static class Head {
+    public static class Branch {
         private String sha;
         private String ref;
     }

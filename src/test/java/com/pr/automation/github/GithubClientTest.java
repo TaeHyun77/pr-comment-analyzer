@@ -23,7 +23,7 @@ import static org.mockito.Mockito.when;
 
 class GithubClientTest {
 
-    private static final String PULL_FILES_URL = "/repos/{owner}/{repo}/pulls/{number}/files?per_page=100&page={page}";
+    private static final String COMPARE_URL = "/repos/{owner}/{repo}/compare/{basehead}";
 
     private RestTemplate rt;
     private GithubClient client;
@@ -41,21 +41,23 @@ class GithubClientTest {
         GithubClient disabled = new GithubClient(rt, new GithubProperties("", "me", "secret", null, 3, 10000));
 
         assertThat(disabled.fetchReviewComment("me/repo", 1L)).isEmpty();
-        assertThat(disabled.fetchPullFiles("me/repo", 7)).isEmpty();
+        assertThat(disabled.fetchChangedFiles("me/repo", "base1", "head1")).isEmpty();
     }
 
     @Test
     void splitRepo_형식_불량은_empty() {
-        assertThat(client.fetchPullFiles("invalid", 7)).isEmpty();
+        assertThat(client.fetchChangedFiles("invalid", "base1", "head1")).isEmpty();
     }
 
     @Test
-    void fetchPullFiles_정상조회는_변경파일_리스트를_반환한다() {
-        GithubClient.GhPullFile f = new GithubClient.GhPullFile("src/Foo.java", "modified", "@@ -1 +1 @@\n+x", 2, 1);
-        when(rt.getForObject(eq(PULL_FILES_URL), eq(GithubClient.GhPullFile[].class), eq("me"), eq("repo"), eq(7), eq(1)))
-                .thenReturn(new GithubClient.GhPullFile[] {f});
+    void fetchChangedFiles_base와_head를_세_점으로_이어_비교하고_변경파일_리스트를_반환한다() {
+        GithubClient.GhChangedFile f =
+                new GithubClient.GhChangedFile("src/Foo.java", "modified", "@@ -1 +1 @@\n+x", 2, 1);
+        when(rt.getForObject(eq(COMPARE_URL), eq(GithubClient.GhCompare.class),
+                eq("me"), eq("repo"), eq("base1...head1")))
+                .thenReturn(new GithubClient.GhCompare(new GithubClient.GhChangedFile[] {f}));
 
-        Optional<List<GithubClient.ChangedFile>> result = client.fetchPullFiles("me/repo", 7);
+        Optional<List<GithubClient.ChangedFile>> result = client.fetchChangedFiles("me/repo", "base1", "head1");
 
         assertThat(result).isPresent();
         assertThat(result.get()).hasSize(1);
@@ -65,85 +67,68 @@ class GithubClientTest {
     }
 
     @Test
-    void fetchPullFiles_일시오류는_재시도후_성공하면_리스트를_반환한다() {
-        when(rt.getForObject(eq(PULL_FILES_URL), eq(GithubClient.GhPullFile[].class), eq("me"), eq("repo"), eq(7), eq(1)))
-                .thenThrow(serverError(HttpStatus.SERVICE_UNAVAILABLE))
-                .thenThrow(clientError(HttpStatus.TOO_MANY_REQUESTS))
-                .thenReturn(new GithubClient.GhPullFile[0]);
+    void fetchChangedFiles_변경파일이_없는_응답은_빈_리스트를_반환한다() {
+        when(rt.getForObject(eq(COMPARE_URL), eq(GithubClient.GhCompare.class),
+                eq("me"), eq("repo"), eq("base1...head1")))
+                .thenReturn(new GithubClient.GhCompare(null));
 
-        Optional<List<GithubClient.ChangedFile>> result = client.fetchPullFiles("me/repo", 7);
+        Optional<List<GithubClient.ChangedFile>> result = client.fetchChangedFiles("me/repo", "base1", "head1");
 
         assertThat(result).isPresent();
         assertThat(result.get()).isEmpty();
-        verify(rt, times(3)).getForObject(eq(PULL_FILES_URL), eq(GithubClient.GhPullFile[].class), eq("me"), eq("repo"), eq(7), eq(1));
+    }
+
+    @Test
+    void fetchChangedFiles_일시오류는_재시도후_성공하면_리스트를_반환한다() {
+        when(rt.getForObject(eq(COMPARE_URL), eq(GithubClient.GhCompare.class),
+                eq("me"), eq("repo"), eq("base1...head1")))
+                .thenThrow(serverError(HttpStatus.SERVICE_UNAVAILABLE))
+                .thenThrow(clientError(HttpStatus.TOO_MANY_REQUESTS))
+                .thenReturn(new GithubClient.GhCompare(new GithubClient.GhChangedFile[0]));
+
+        Optional<List<GithubClient.ChangedFile>> result = client.fetchChangedFiles("me/repo", "base1", "head1");
+
+        assertThat(result).isPresent();
+        verify(rt, times(3)).getForObject(eq(COMPARE_URL), eq(GithubClient.GhCompare.class),
+                eq("me"), eq("repo"), eq("base1...head1"));
         assertThat(sleepCount.get()).isEqualTo(2);
     }
 
     @Test
-    void fetchPullFiles_일시오류가_계속되면_재시도_소진후_empty() {
-        when(rt.getForObject(eq(PULL_FILES_URL), eq(GithubClient.GhPullFile[].class), eq("me"), eq("repo"), eq(7), eq(1)))
+    void fetchChangedFiles_일시오류가_계속되면_재시도_소진후_empty() {
+        when(rt.getForObject(eq(COMPARE_URL), eq(GithubClient.GhCompare.class),
+                eq("me"), eq("repo"), eq("base1...head1")))
                 .thenThrow(serverError(HttpStatus.BAD_GATEWAY));
 
-        assertThat(client.fetchPullFiles("me/repo", 7)).isEmpty();
-        verify(rt, times(3)).getForObject(eq(PULL_FILES_URL), eq(GithubClient.GhPullFile[].class), eq("me"), eq("repo"), eq(7), eq(1));
+        assertThat(client.fetchChangedFiles("me/repo", "base1", "head1")).isEmpty();
+        verify(rt, times(3)).getForObject(eq(COMPARE_URL), eq(GithubClient.GhCompare.class),
+                eq("me"), eq("repo"), eq("base1...head1"));
         // 마지막 시도 후엔 sleep 없이 즉시 종료
         assertThat(sleepCount.get()).isEqualTo(2);
     }
 
     @Test
-    void fetchPullFiles_영구오류_404는_재시도없이_즉시_empty() {
-        when(rt.getForObject(eq(PULL_FILES_URL), eq(GithubClient.GhPullFile[].class), eq("me"), eq("repo"), eq(7), eq(1)))
+    void fetchChangedFiles_영구오류_404는_재시도없이_즉시_empty() {
+        when(rt.getForObject(eq(COMPARE_URL), eq(GithubClient.GhCompare.class),
+                eq("me"), eq("repo"), eq("base1...head1")))
                 .thenThrow(clientError(HttpStatus.NOT_FOUND));
 
-        assertThat(client.fetchPullFiles("me/repo", 7)).isEmpty();
-        verify(rt, times(1)).getForObject(eq(PULL_FILES_URL), eq(GithubClient.GhPullFile[].class), eq("me"), eq("repo"), eq(7), eq(1));
+        assertThat(client.fetchChangedFiles("me/repo", "base1", "head1")).isEmpty();
+        verify(rt, times(1)).getForObject(eq(COMPARE_URL), eq(GithubClient.GhCompare.class),
+                eq("me"), eq("repo"), eq("base1...head1"));
         assertThat(sleepCount.get()).isZero();
     }
 
     @Test
-    void fetchPullFiles_네트워크오류_모두_실패시_empty() {
-        when(rt.getForObject(eq(PULL_FILES_URL), eq(GithubClient.GhPullFile[].class), eq("me"), eq("repo"), eq(7), eq(1)))
+    void fetchChangedFiles_네트워크오류_모두_실패시_empty() {
+        when(rt.getForObject(eq(COMPARE_URL), eq(GithubClient.GhCompare.class),
+                eq("me"), eq("repo"), eq("base1...head1")))
                 .thenThrow(new ResourceAccessException("connect timed out"));
 
-        assertThat(client.fetchPullFiles("me/repo", 7)).isEmpty();
-        verify(rt, times(3)).getForObject(eq(PULL_FILES_URL), eq(GithubClient.GhPullFile[].class), eq("me"), eq("repo"), eq(7), eq(1));
+        assertThat(client.fetchChangedFiles("me/repo", "base1", "head1")).isEmpty();
+        verify(rt, times(3)).getForObject(eq(COMPARE_URL), eq(GithubClient.GhCompare.class),
+                eq("me"), eq("repo"), eq("base1...head1"));
         assertThat(sleepCount.get()).isEqualTo(2);
-    }
-
-    @Test
-    void fetchPullFiles_100개를_넘으면_다음_페이지까지_모두_조회한다() {
-        GithubClient.GhPullFile[] firstPage = new GithubClient.GhPullFile[100];
-        for (int i = 0; i < 100; i++) {
-            firstPage[i] = new GithubClient.GhPullFile("src/F" + i + ".java", null, null, null, null);
-        }
-        GithubClient.GhPullFile last =
-                new GithubClient.GhPullFile("src/Last.java", null, "@@ -1 +1 @@\n+z", null, null);
-        when(rt.getForObject(eq(PULL_FILES_URL), eq(GithubClient.GhPullFile[].class), eq("me"), eq("repo"), eq(7), eq(1)))
-                .thenReturn(firstPage);
-        when(rt.getForObject(eq(PULL_FILES_URL), eq(GithubClient.GhPullFile[].class), eq("me"), eq("repo"), eq(7), eq(2)))
-                .thenReturn(new GithubClient.GhPullFile[] {last});
-
-        Optional<List<GithubClient.ChangedFile>> result = client.fetchPullFiles("me/repo", 7);
-
-        assertThat(result).isPresent();
-        assertThat(result.get()).hasSize(101);
-        // 101번째 파일의 patch가 누락되던 문제의 회귀 방지
-        assertThat(result.get().get(100).getFilename()).isEqualTo("src/Last.java");
-        assertThat(result.get().get(100).getPatch()).isEqualTo("@@ -1 +1 @@\n+z");
-    }
-
-    @Test
-    void fetchPullFiles_다음_페이지_조회가_실패하면_전체를_empty로_처리한다() {
-        GithubClient.GhPullFile[] firstPage = new GithubClient.GhPullFile[100];
-        for (int i = 0; i < 100; i++) {
-            firstPage[i] = new GithubClient.GhPullFile();
-        }
-        when(rt.getForObject(eq(PULL_FILES_URL), eq(GithubClient.GhPullFile[].class), eq("me"), eq("repo"), eq(7), eq(1)))
-                .thenReturn(firstPage);
-        when(rt.getForObject(eq(PULL_FILES_URL), eq(GithubClient.GhPullFile[].class), eq("me"), eq("repo"), eq(7), eq(2)))
-                .thenThrow(clientError(HttpStatus.NOT_FOUND));
-
-        assertThat(client.fetchPullFiles("me/repo", 7)).isEmpty();
     }
 
     // --- 헬퍼 ---

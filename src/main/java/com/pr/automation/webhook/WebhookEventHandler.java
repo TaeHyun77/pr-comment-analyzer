@@ -232,6 +232,7 @@ public class WebhookEventHandler {
                 .prBody(pr.getBody())
                 .prAuthor(pr.getUser() != null ? pr.getUser().getLogin() : null)
                 .headSha(pr.getHead() != null ? pr.getHead().getSha() : null)
+                .baseSha(pr.getBase() != null ? pr.getBase().getSha() : null)
                 .commentId(review.getId())
                 .commentBody(review.getBody())
                 .commentAuthor(review.getUser() != null ? review.getUser().getLogin() : null)
