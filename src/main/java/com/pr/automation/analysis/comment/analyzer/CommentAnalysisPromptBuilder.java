@@ -1,6 +1,7 @@
 package com.pr.automation.analysis.comment.analyzer;
 
 import com.pr.automation.analysis.comment.dto.CommentContext;
+import com.pr.automation.analysis.comment.dto.CommentEvent;
 import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
 
@@ -14,13 +15,13 @@ public class CommentAnalysisPromptBuilder {
     private static final int FILE_PATCH_LIMIT = 50_000;
     private static final int PARENT_BODY_LIMIT = 500; // 이전 스레드 코멘트 1건당 길이 제한
     private static final int MAX_THREAD_COMMENTS = 20; // 이전 스레드가 비정상적으로 길 때 토큰 폭주 방지 (오래된 것부터 절단)
-    private static final String EVENT_REVIEW_BODY = "review_body";
 
-    // 코멘트 1건 분석용 프롬프트 - 파일 본문은 넣지 않는다. 체크아웃에 이미 있으므로 Claude가 필요한 부분만 도구로 읽는다
+    // 단건 분석용 - 해당 파일의 diff만 포함하고, 파일 본문은 필요할 때 도구로 읽는다.
     public String buildInitial(CommentContext context) {
         return userPrompt(context);
     }
 
+    // 묶음 분석용 - 같은 파일의 diff는 한 번만 넣고, 코멘트마다 위치·스레드·본문을 id로 구분해 나열한다
     public String buildBatch(List<CommentContext> contexts) {
         CommentContext first = contexts.get(0);
         StringBuilder sb = new StringBuilder();
@@ -57,6 +58,43 @@ public class CommentAnalysisPromptBuilder {
         return sb.toString();
     }
 
+    // 인용 검사에서 틀린 근거를 고치게 하는 재요청 - 세션을 잇지 않으므로 원래 맥락과 이전 결과를 함께 준다
+    public String buildCitationFix(CommentContext context, String previousResultJson, List<String> mismatches) {
+        StringBuilder sb = new StringBuilder(userPrompt(context));
+        sb.append("\n[이전 분석 결과]\n").append(previousResultJson).append('\n');
+        sb.append("\n[근거 인용 검사 불일치]\n아래 근거는 체크아웃의 실제 코드와 맞지 않았다.\n");
+        for (String m : mismatches) {
+            sb.append("- ").append(m).append('\n');
+        }
+        sb.append("\n해당 파일을 Read로 다시 읽어 path, start_line, end_line, quote를 실제 코드에 맞게 고치거나, 맞는 근거가 없으면 그 근거를 빼라.")
+                .append(" 판정은 근거가 바뀌어 결론이 달라질 때만 바꾼다. 전체 결과 JSON을 출력 형식대로 다시 출력해라.\n");
+        return sb.toString();
+    }
+
+    // 판정이 확정된 뒤 답변 초안만 쓰게 하는 요청 - 도구 없이 확정된 판정과 근거만 준다
+    public String buildReply(CommentContext c, String verdict, String reasoning, String claimsJson) {
+        StringBuilder sb = new StringBuilder();
+        appendPrInfo(sb, c);
+        sb.append("\n[코멘트 위치]\n");
+        appendLocation(sb, c);
+        appendParentThread(sb, c.getParentComments());
+        sb.append("\n[답변할 리뷰 코멘트]\n");
+        appendCommentAuthor(sb, c);
+        sb.append(orDash(c.getCommentBody())).append('\n');
+        sb.append("\n[확정된 판정]\n").append(verdict).append('\n');
+        sb.append("\n[판정 근거]\n").append(orDash(reasoning)).append('\n');
+        sb.append("\n[주장별 판단과 확인된 코드 근거]\n").append(claimsJson).append('\n');
+        return sb.toString();
+    }
+
+    // 응답이 출력 형식을 어겼을 때 내용은 그대로 두고 형식만 고치게 하는 요청
+    public String buildReformat(String rawOutput, String error, String format) {
+        return "[출력 형식]\n" + format
+                + "\n\n[형식 오류]\n" + error
+                + "\n\n[이전 응답]\n" + abbreviate(rawOutput, FILE_PATCH_LIMIT)
+                + "\n\n이전 응답의 내용을 바꾸거나 새로 지어내지 말고, 출력 형식에 맞는 JSON 하나만 다시 출력해라.\n";
+    }
+
     private static void appendInvestigationStart(StringBuilder sb, CommentContext c) {
         if (StringUtils.hasText(c.getFilePath())) {
             sb.append("\n[조사 시작점]\n파일 ").append(c.getFilePath())
@@ -65,7 +103,7 @@ public class CommentAnalysisPromptBuilder {
     }
 
     // LLM에 전달할 유저 프롬프트 조립: PR 정보, 코멘트 위치, diff, 부모 스레드, 코멘트 본문, 조사 시작점
-    private String userPrompt(CommentContext c) {
+    private static String userPrompt(CommentContext c) {
         StringBuilder sb = new StringBuilder();
 
         appendPrInfo(sb, c);
@@ -105,7 +143,7 @@ public class CommentAnalysisPromptBuilder {
             sb.append("파일: ").append(c.getFilePath());
             appendLineAnchor(sb, c);
             sb.append('\n');
-        } else if (EVENT_REVIEW_BODY.equals(c.getEventType())) {
+        } else if (CommentEvent.TYPE_REVIEW_BODY.equals(c.getEventType())) {
             sb.append("리뷰 제출 시 남긴 총평 (특정 파일/라인 지적이 아니라 PR 전체 대상)");
             if (StringUtils.hasText(c.getReviewState())) {
                 sb.append(" · 리뷰 상태: ").append(c.getReviewState());

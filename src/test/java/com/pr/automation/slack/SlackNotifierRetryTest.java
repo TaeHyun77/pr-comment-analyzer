@@ -28,7 +28,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
- * Slack 전송 재시도 동작 검증 — LlmChatClientRetryTest와 같은 패턴
+ * Slack 전송 재시도 동작 검증 — LlmClientRetryTest와 같은 패턴
  * (sleep을 no-op으로 오버라이드해 테스트 시간 단축)
  */
 class SlackNotifierRetryTest {

@@ -64,9 +64,9 @@ public class CommentService {
             return;
         }
 
-        // 1건이면 묶을 이점이 없으므로 검증된 단건 경로를 그대로 쓴다 (단일 코멘트, 답글, 총평만 있는 리뷰)
+        // 1건이면 묶을 이점이 없으므로 단건 경로를 그대로 쓴다 (단일 코멘트, 답글, 총평만 있는 리뷰)
         if (targets.size() == 1) {
-            analyzeOne(targets.get(0));
+            targets.forEach(this::analyzeOne);
             return;
         }
         for (int from = 0; from < targets.size(); from += MAX_BATCH_SIZE) {
@@ -222,8 +222,8 @@ public class CommentService {
         return headSha;
     }
 
-    // CommentEvent를 CommentContext로 변환
-    private CommentContext buildContext(CommentEvent e) {
+    // CommentEvent를 CommentContext로 변환 - 평가 재실행 테스트가 운영과 같은 맥락 생성 경로를 쓰도록 패키지 범위로 둔다
+    CommentContext buildContext(CommentEvent e) {
         List<String> parents = buildParentThread(e);
 
         return CommentContext.builder()

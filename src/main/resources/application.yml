@@ -43,6 +43,13 @@ slack:
 
 comment-analyzer:
   enabled: ${COMMENT_ANALYZER_ENABLED}
+  pipeline:
+    analyst-model: ${COMMENT_ANALYSIS_ANALYST_MODEL:sonnet}
+    analyst-effort: ${COMMENT_ANALYSIS_ANALYST_EFFORT:high}
+    utility-model: ${COMMENT_ANALYSIS_UTILITY_MODEL:sonnet}
+    utility-effort: ${COMMENT_ANALYSIS_UTILITY_EFFORT:medium}
+    # 7일이 지난 기록은 매일 자정(한국 시간)에 삭제된다
+    trace-dir: ${COMMENT_ANALYSIS_TRACE_DIR:analysis-trace}
   include-own-comments: ${COMMENT_ANALYZER_INCLUDE_OWN_COMMENTS}
 
 logging:
