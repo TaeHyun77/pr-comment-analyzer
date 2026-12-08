@@ -21,7 +21,6 @@ import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
@@ -152,54 +151,6 @@ class CommentServiceTest {
     }
 
     @Test
-    void 리뷰코멘트는_해당_파일의_전체_patch를_컨텍스트에_담는다() {
-        CommentAnalysisResult result = new CommentAnalysisResult("요약", "현재", "제안", "현 구현 유지 권장", "근거", "답변", null);
-        when(analysisAgent.analyze(any(CommentContext.class), any())).thenReturn(result);
-        String fooPatch = "@@ -1,3 +1,4 @@\n+x\n@@ -50,2 +51,3 @@\n+y";
-        when(githubClient.fetchPullFiles("me/repo", 7)).thenReturn(Optional.of(Arrays.asList(
-                GithubClient.ChangedFile.builder().filename("src/Bar.java").status("modified").patch("@@ bar @@").additions(1).deletions(0).build(),
-                GithubClient.ChangedFile.builder().filename("src/Foo.java").status("modified").patch(fooPatch).additions(2).deletions(0).build())));
-
-        service.analyzeAsync(EVENT);
-
-        ArgumentCaptor<CommentContext> captor = ArgumentCaptor.forClass(CommentContext.class);
-        verify(analysisAgent).analyze(captor.capture(), any());
-        assertThat(captor.getValue().getFilePatch()).isEqualTo(fooPatch);
-    }
-
-    @Test
-    void 변경파일_목록에_코멘트_파일이_없으면_filePatch는_null이고_분석은_계속된다() {
-        CommentAnalysisResult result = new CommentAnalysisResult("요약", "현재", "제안", "현 구현 유지 권장", "근거", "답변", null);
-        when(analysisAgent.analyze(any(CommentContext.class), any())).thenReturn(result);
-        when(githubClient.fetchPullFiles("me/repo", 7)).thenReturn(Optional.of(Arrays.asList(
-                GithubClient.ChangedFile.builder().filename("src/Other.java").status("modified").patch("@@ other @@").additions(1).deletions(0).build())));
-
-        service.analyzeAsync(EVENT);
-
-        ArgumentCaptor<CommentContext> captor = ArgumentCaptor.forClass(CommentContext.class);
-        verify(analysisAgent).analyze(captor.capture(), any());
-        assertThat(captor.getValue().getFilePatch()).isNull();
-        verify(slackNotifier).send(eq(EVENT), eq(result));
-        verify(commentAnalysisRepository).save(argThat(c -> c.getCommentId() == 555L));
-    }
-
-    @Test
-    void 변경파일_조회가_실패해도_filePatch_없이_분석은_계속된다() {
-        // patch는 보조 맥락이므로 조회 실패(empty)를 실패로 승격하지 않음 — PR 리뷰 경로와 다른 점
-        CommentAnalysisResult result = new CommentAnalysisResult("요약", "현재", "제안", "현 구현 유지 권장", "근거", "답변", null);
-        when(analysisAgent.analyze(any(CommentContext.class), any())).thenReturn(result);
-        when(githubClient.fetchPullFiles("me/repo", 7)).thenReturn(Optional.empty());
-
-        service.analyzeAsync(EVENT);
-
-        ArgumentCaptor<CommentContext> captor = ArgumentCaptor.forClass(CommentContext.class);
-        verify(analysisAgent).analyze(captor.capture(), any());
-        assertThat(captor.getValue().getFilePatch()).isNull();
-        verify(slackNotifier).send(eq(EVENT), eq(result));
-        verify(commentAnalysisRepository).save(argThat(c -> c.getCommentId() == 555L));
-    }
-
-    @Test
     void 앵커_정보가_컨텍스트로_그대로_전달된다() {
         CommentEvent anchored = CommentEvent.builder()
                 .eventType(CommentEvent.TYPE_REVIEW_COMMENT)
@@ -244,7 +195,7 @@ class CommentServiceTest {
 
         service.analyzeAsync(issue);
 
-        verify(githubClient, never()).fetchPullFiles(anyString(), anyInt());
+        verify(githubClient, never()).fetchChangedFiles(anyString(), anyString(), anyString());
         verify(commentAnalysisRepository).save(argThat(c -> c.getCommentId() == 559L));
     }
 
@@ -307,6 +258,7 @@ class CommentServiceTest {
             .prTitle("제목")
             .prBody("본문")
             .headSha("sha1")
+            .baseSha("base1")
             .commentId(REVIEW_ID)
             .commentBody("전반적으로 상태 문자열 비교가 많습니다")
             .commentAuthor("reviewer")
@@ -315,7 +267,8 @@ class CommentServiceTest {
 
     private static CommentEvent reviewWithoutBody() {
         return CommentEvent.builder().eventType(CommentEvent.TYPE_REVIEW_BODY).repoFullName("me/repo").prNumber(7)
-                .headSha("sha1").commentId(REVIEW_ID).commentBody("").commentAuthor("reviewer").build();
+                .headSha("sha1").baseSha("base1")
+                .commentId(REVIEW_ID).commentBody("").commentAuthor("reviewer").build();
     }
 
     private static GithubClient.FetchedComment inline(long id, Long reviewId) {
@@ -453,6 +406,106 @@ class CommentServiceTest {
         verify(analysisAgent, times(2)).analyzeBatch(captor.capture(), any());
         assertThat(captor.getAllValues().get(0)).hasSize(CommentService.MAX_BATCH_SIZE);
         assertThat(captor.getAllValues().get(1)).hasSize(2);
+    }
+
+    // ---- 변경 파일 diff ----
+
+    private static GithubClient.FetchedComment inlineOn(long id, String filePath) {
+        return GithubClient.FetchedComment.builder().id(id).author("reviewer").body("인라인 " + id)
+                .pullRequestReviewId(REVIEW_ID).filePath(filePath).line(10).side("RIGHT").build();
+    }
+
+    private static GithubClient.ChangedFile changed(String filename, String patch) {
+        return GithubClient.ChangedFile.builder()
+                .filename(filename).status("modified").patch(patch).additions(1).deletions(0).build();
+    }
+
+    @Test
+    void 인라인_코멘트는_체크아웃_커밋_기준으로_조회한_자기_파일의_patch를_담는다() {
+        String fooPatch = "@@ -1,3 +1,4 @@\n+x\n@@ -50,2 +51,3 @@\n+y";
+        when(githubClient.fetchPullReviewComments("me/repo", 7))
+                .thenReturn(Optional.of(Arrays.asList(inlineOn(701L, "src/Foo.java"))));
+        when(githubClient.fetchChangedFiles("me/repo", "base1", "sha1")).thenReturn(Optional.of(Arrays.asList(
+                changed("src/Bar.java", "@@ bar @@"), changed("src/Foo.java", fooPatch))));
+        when(analysisAgent.analyze(any(CommentContext.class), any())).thenReturn(okResult());
+
+        service.analyzeReviewAsync(reviewWithoutBody());
+
+        ArgumentCaptor<CommentContext> captor = ArgumentCaptor.forClass(CommentContext.class);
+        verify(analysisAgent).analyze(captor.capture(), any());
+        assertThat(captor.getValue().getFilePatch()).isEqualTo(fooPatch);
+        // 체크아웃한 커밋과 diff의 커밋이 같아야 한다
+        verify(checkoutFactory).checkout("me/repo", "sha1");
+    }
+
+    @Test
+    void 묶음이_여러_개여도_변경파일은_리뷰당_한_번만_조회한다() {
+        List<GithubClient.FetchedComment> many = new ArrayList<>();
+        for (long id = 1; id <= CommentService.MAX_BATCH_SIZE + 1; id++) {
+            many.add(inlineOn(id, id % 2 == 0 ? "src/Even.java" : "src/Odd.java"));
+        }
+        when(githubClient.fetchPullReviewComments("me/repo", 7)).thenReturn(Optional.of(many));
+        when(githubClient.fetchChangedFiles("me/repo", "base1", "sha1")).thenReturn(Optional.of(Arrays.asList(
+                changed("src/Even.java", "@@ even @@"), changed("src/Odd.java", "@@ odd @@"))));
+        when(analysisAgent.analyzeBatch(any(), any())).thenReturn(new HashMap<>());
+
+        service.analyzeReviewAsync(reviewWithoutBody());
+
+        verify(githubClient, times(1)).fetchChangedFiles(anyString(), anyString(), anyString());
+        ArgumentCaptor<List<CommentContext>> captor = contextListCaptor();
+        verify(analysisAgent, times(2)).analyzeBatch(captor.capture(), any());
+        List<CommentContext> all = new ArrayList<>(captor.getAllValues().get(0));
+        all.addAll(captor.getAllValues().get(1));
+        assertThat(all).hasSize(CommentService.MAX_BATCH_SIZE + 1);
+        assertThat(all).allSatisfy(ctx -> assertThat(ctx.getFilePatch())
+                .isEqualTo(ctx.getFilePath().equals("src/Even.java") ? "@@ even @@" : "@@ odd @@"));
+    }
+
+    @Test
+    void 변경파일_목록에_코멘트_파일이_없으면_filePatch는_null이고_분석은_계속된다() {
+        when(githubClient.fetchPullReviewComments("me/repo", 7))
+                .thenReturn(Optional.of(Arrays.asList(inlineOn(701L, "src/Foo.java"))));
+        when(githubClient.fetchChangedFiles("me/repo", "base1", "sha1")).thenReturn(Optional.of(Arrays.asList(
+                changed("src/Other.java", "@@ other @@"))));
+        when(analysisAgent.analyze(any(CommentContext.class), any())).thenReturn(okResult());
+
+        service.analyzeReviewAsync(reviewWithoutBody());
+
+        ArgumentCaptor<CommentContext> captor = ArgumentCaptor.forClass(CommentContext.class);
+        verify(analysisAgent).analyze(captor.capture(), any());
+        assertThat(captor.getValue().getFilePatch()).isNull();
+        verify(commentAnalysisRepository).save(argThat(c -> c.getCommentId() == 701L));
+    }
+
+    @Test
+    void 변경파일_조회가_실패해도_filePatch_없이_분석은_계속된다() {
+        // patch는 보조 맥락이므로 조회 실패(empty)를 실패로 승격하지 않음
+        when(githubClient.fetchPullReviewComments("me/repo", 7))
+                .thenReturn(Optional.of(Arrays.asList(inlineOn(701L, "src/Foo.java"))));
+        when(githubClient.fetchChangedFiles("me/repo", "base1", "sha1")).thenReturn(Optional.empty());
+        when(analysisAgent.analyze(any(CommentContext.class), any())).thenReturn(okResult());
+
+        service.analyzeReviewAsync(reviewWithoutBody());
+
+        ArgumentCaptor<CommentContext> captor = ArgumentCaptor.forClass(CommentContext.class);
+        verify(analysisAgent).analyze(captor.capture(), any());
+        assertThat(captor.getValue().getFilePatch()).isNull();
+        verify(commentAnalysisRepository).save(argThat(c -> c.getCommentId() == 701L));
+    }
+
+    @Test
+    void base_SHA가_없으면_변경파일을_조회하지_않고_분석은_계속된다() {
+        CommentEvent noBase = CommentEvent.builder()
+                .eventType(CommentEvent.TYPE_REVIEW_BODY).repoFullName("me/repo").prNumber(7)
+                .headSha("sha1").commentId(REVIEW_ID).commentBody("").commentAuthor("reviewer").build();
+        when(githubClient.fetchPullReviewComments("me/repo", 7))
+                .thenReturn(Optional.of(Arrays.asList(inlineOn(701L, "src/Foo.java"))));
+        when(analysisAgent.analyze(any(CommentContext.class), any())).thenReturn(okResult());
+
+        service.analyzeReviewAsync(noBase);
+
+        verify(githubClient, never()).fetchChangedFiles(anyString(), anyString(), anyString());
+        verify(commentAnalysisRepository).save(argThat(c -> c.getCommentId() == 701L));
     }
 
     @Test

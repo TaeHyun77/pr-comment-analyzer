@@ -241,7 +241,8 @@ class WebhookEventHandlerTest {
                 + "    \"title\": \"A 기능 추가\",\n"
                 + "    \"body\": \"본문\",\n"
                 + "    \"user\": {\"login\": \"" + prAuthor + "\", \"type\": \"User\"},\n"
-                + "    \"head\": {\"sha\": \"abc123\", \"ref\": \"feat/a\"}\n"
+                + "    \"head\": {\"sha\": \"abc123\", \"ref\": \"feat/a\"},\n"
+                + "    \"base\": {\"sha\": \"base999\", \"ref\": \"main\"}\n"
                 + "  },\n"
                 + "  \"repository\": {\"full_name\": \"myname/myrepo\", \"name\": \"myrepo\", \"owner\": {\"login\": \"myname\", \"type\": \"User\"}}\n"
                 + "}";
@@ -261,6 +262,8 @@ class WebhookEventHandlerTest {
         assertThat(e.getReviewState()).isEqualTo("changes_requested");
         assertThat(e.getCommentAuthor()).isEqualTo("reviewer");
         assertThat(e.getHeadSha()).isEqualTo("abc123");
+        // 변경 파일 diff를 체크아웃한 커밋 기준으로 구할 비교 기준
+        assertThat(e.getBaseSha()).isEqualTo("base999");
         assertThat(e.getPrNumber()).isEqualTo(7);
         // 스레드에서 PR 작성자의 말을 구분하는 기준
         assertThat(e.getPrAuthor()).isEqualTo("myname");

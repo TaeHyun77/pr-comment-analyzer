@@ -48,17 +48,19 @@ class GithubResponseMappingTest {
     }
 
     @Test
-    void 변경_파일_목록_응답을_매핑한다() throws IOException {
-        String json = "[{\"filename\":\"src/A.java\",\"status\":\"modified\",\"patch\":\"@@ -1 +1 @@\","
-                + "\"additions\":2,\"deletions\":1,\"sha\":\"x\"}]";
+    void 커밋_비교_응답의_변경_파일_목록을_매핑한다() throws IOException {
+        String json = "{\"status\":\"ahead\",\"merge_base_commit\":{\"sha\":\"m\"},"
+                + "\"files\":[{\"filename\":\"src/A.java\",\"status\":\"modified\",\"patch\":\"@@ -1 +1 @@\","
+                + "\"additions\":2,\"deletions\":1,\"sha\":\"x\"}]}";
 
-        GithubClient.GhPullFile[] files = objectMapper.readValue(json, GithubClient.GhPullFile[].class);
+        GithubClient.GhCompare compare = objectMapper.readValue(json, GithubClient.GhCompare.class);
 
-        assertThat(files).hasSize(1);
-        assertThat(files[0].getFilename()).isEqualTo("src/A.java");
-        assertThat(files[0].getStatus()).isEqualTo("modified");
-        assertThat(files[0].getPatch()).isEqualTo("@@ -1 +1 @@");
-        assertThat(files[0].getAdditions()).isEqualTo(2);
-        assertThat(files[0].getDeletions()).isEqualTo(1);
+        assertThat(compare.getFiles()).hasSize(1);
+        GithubClient.GhChangedFile file = compare.getFiles()[0];
+        assertThat(file.getFilename()).isEqualTo("src/A.java");
+        assertThat(file.getStatus()).isEqualTo("modified");
+        assertThat(file.getPatch()).isEqualTo("@@ -1 +1 @@");
+        assertThat(file.getAdditions()).isEqualTo(2);
+        assertThat(file.getDeletions()).isEqualTo(1);
     }
 }

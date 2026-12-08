@@ -179,8 +179,10 @@ public class GithubClient {
         }
     }
 
-    // PR의 변경 파일 전체를 페이지 단위로 조회 - 첫 페이지만 보면 그 뒤 파일의 patch가 누락된다
-    public Optional<List<ChangedFile>> fetchPullFiles(String repoFullName, int prNumber) {
+    // 체크아웃한 커밋(headSha) 기준의 PR 변경 파일 조회
+    // /pulls/{n}/files는 커밋을 지정할 수 없어 조회 시점의 최신 head 기준 diff를 주므로, 리뷰 뒤 push가 있으면 체크아웃한 코드와 어긋난다
+    // 세 점 비교는 base와 head의 공통 조상 기준이라 PR 화면과 같은 diff가 나온다. 파일은 최대 300개까지만 응답에 담긴다
+    public Optional<List<ChangedFile>> fetchChangedFiles(String repoFullName, String baseSha, String headSha) {
         if (!isEnabled()) return Optional.empty();
 
         String[] parts = splitRepo(repoFullName);
@@ -188,57 +190,43 @@ public class GithubClient {
             return Optional.empty();
         }
 
-        List<ChangedFile> all = new java.util.ArrayList<>();
-        // 응답이 PAGE_SIZE보다 적으면 마지막 페이지
-        for (int page = 1; ; page++) {
-            GhPullFile[] files = fetchPullFilesPage(parts, prNumber, page);
-            if (files == null) {
-                return Optional.empty(); // 조회 실패 - 부분 결과는 대상 파일 누락 여부를 알 수 없어 통째로 실패 처리
-            }
-            all.addAll(toChangedFiles(files));
-            if (files.length < PAGE_SIZE) {
-                break;
-            }
-        }
-        return Optional.of(all);
-    }
-
-    // 변경 파일 한 페이지 조회, 실패 시 null
-    private GhPullFile[] fetchPullFilesPage(String[] parts, int prNumber, int page) {
+        String basehead = baseSha + "..." + headSha;
         long backoffMillis = FETCH_INITIAL_BACKOFF_MS;
         for (int attempt = 1; attempt <= fetchMaxAttempts(); attempt++) {
             try {
-                GhPullFile[] files = githubRestTemplate.getForObject(
-                        "/repos/{owner}/{repo}/pulls/{number}/files?per_page=" + PAGE_SIZE + "&page={page}",
-                        GhPullFile[].class,
-                        parts[0], parts[1], prNumber, page);
-                return files != null ? files : new GhPullFile[0];
+                GhCompare compare = githubRestTemplate.getForObject(
+                        "/repos/{owner}/{repo}/compare/{basehead}",
+                        GhCompare.class,
+                        parts[0], parts[1], basehead);
+                GhChangedFile[] files = compare != null && compare.getFiles() != null
+                        ? compare.getFiles() : new GhChangedFile[0];
+                return Optional.of(toChangedFiles(files));
             } catch (HttpStatusCodeException e) {
                 if (e.getStatusCode() != HttpStatus.TOO_MANY_REQUESTS && !e.getStatusCode().is5xxServerError()) {
                     // 404 등 영구 오류 — 재시도해도 결과가 같으므로 즉시 실패
-                    log.warn("GitHub PR 변경 파일 조회 실패({}): {}/{} #{} page={}", e.getStatusCode(), parts[0], parts[1], prNumber, page);
-                    return null;
+                    log.warn("GitHub 변경 파일 비교 조회 실패({}): {}/{} {}", e.getStatusCode(), parts[0], parts[1], basehead);
+                    return Optional.empty();
                 }
-                log.warn("GitHub PR 변경 파일 조회 일시 오류({}), 재시도 {}/{}: {}/{} #{} page={}",
-                        e.getStatusCode(), attempt, fetchMaxAttempts(), parts[0], parts[1], prNumber, page);
+                log.warn("GitHub 변경 파일 비교 조회 일시 오류({}), 재시도 {}/{}: {}/{} {}",
+                        e.getStatusCode(), attempt, fetchMaxAttempts(), parts[0], parts[1], basehead);
             } catch (ResourceAccessException e) {
-                log.warn("GitHub PR 변경 파일 조회 네트워크 오류({}), 재시도 {}/{}: {}/{} #{} page={}",
-                        e.getMessage(), attempt, fetchMaxAttempts(), parts[0], parts[1], prNumber, page);
+                log.warn("GitHub 변경 파일 비교 조회 네트워크 오류({}), 재시도 {}/{}: {}/{} {}",
+                        e.getMessage(), attempt, fetchMaxAttempts(), parts[0], parts[1], basehead);
             } catch (Exception e) {
-                log.warn("GitHub PR 변경 파일 조회 실패: {}/{} #{} page={}", parts[0], parts[1], prNumber, page, e);
-                return null;
+                log.warn("GitHub 변경 파일 비교 조회 실패: {}/{} {}", parts[0], parts[1], basehead, e);
+                return Optional.empty();
             }
             if (attempt == fetchMaxAttempts() || !sleepWithFullJitter(backoffMillis)) {
-                return null;
+                return Optional.empty();
             }
             backoffMillis *= 2;
         }
-        return null;
+        return Optional.empty();
     }
 
-    private static List<ChangedFile> toChangedFiles(GhPullFile[] files) {
+    private static List<ChangedFile> toChangedFiles(GhChangedFile[] files) {
         List<ChangedFile> out = new java.util.ArrayList<>(files.length);
-        for (GhPullFile f : files) {
+        for (GhChangedFile f : files) {
             out.add(ChangedFile.builder()
                     .filename(f.getFilename())
                     .status(f.getStatus())
@@ -360,11 +348,19 @@ public class GithubClient {
         private String sha;
     }
 
-    // PR 변경 파일 목록 API 응답의 파일 하나
+    // 커밋 비교 API 응답 - 변경 파일 목록만 사용
     @Getter
     @NoArgsConstructor
     @AllArgsConstructor
-    public static class GhPullFile {
+    public static class GhCompare {
+        private GhChangedFile[] files;
+    }
+
+    // 커밋 비교 API 응답의 변경 파일 하나
+    @Getter
+    @NoArgsConstructor
+    @AllArgsConstructor
+    public static class GhChangedFile {
         private String filename;
         private String status;
         private String patch;
