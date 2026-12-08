@@ -7,7 +7,6 @@ import lombok.Builder;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
 import lombok.RequiredArgsConstructor;
-import lombok.Setter;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
@@ -22,8 +21,8 @@ import java.util.concurrent.ThreadLocalRandom;
 
 // PR 코멘트/변경 파일/PR 메타데이터 조회, PR에 코멘트 게시 등 범용 GitHub API 호출을 담당하는 클래스
 @Slf4j
-@Component
 @RequiredArgsConstructor
+@Component
 public class GithubClient {
     private final RestTemplate githubRestTemplate;
     private final GithubProperties githubProperties;
@@ -31,6 +30,9 @@ public class GithubClient {
     // 일시 오류 재시도 시작 백오프 - GitHub 순단은 대부분 수 초 내 회복되므로 1s→2s로 짧게 잡음
     // 재시도 횟수는 env로 분리, 소진 후 실패는 호출자 몫
     private static final long FETCH_INITIAL_BACKOFF_MS = 1000L;
+
+    // GitHub 목록 API의 최대 페이지 크기 - 응답이 이보다 적으면 마지막 페이지로 판단한다
+    private static final int PAGE_SIZE = 100;
 
     private int fetchMaxAttempts() {
         return githubProperties.getFetchMaxAttempts();
@@ -87,7 +89,7 @@ public class GithubClient {
         }
 
         List<FetchedComment> all = new java.util.ArrayList<>();
-        // 응답이 100건 미만이면 마지막 페이지
+        // 응답이 PAGE_SIZE보다 적으면 마지막 페이지
         for (int page = 1; ; page++) {
             GhComment[] comments = fetchReviewCommentsPage(parts, prNumber, page);
             if (comments == null) {
@@ -113,7 +115,7 @@ public class GithubClient {
                         .subjectType(c.getSubjectType())
                         .build());
             }
-            if (comments.length < 100) {
+            if (comments.length < PAGE_SIZE) {
                 break;
             }
         }
@@ -126,7 +128,7 @@ public class GithubClient {
         for (int attempt = 1; attempt <= fetchMaxAttempts(); attempt++) {
             try {
                 return githubRestTemplate.getForObject(
-                        "/repos/{owner}/{repo}/pulls/{number}/comments?per_page=100&page={page}",
+                        "/repos/{owner}/{repo}/pulls/{number}/comments?per_page=" + PAGE_SIZE + "&page={page}",
                         GhComment[].class,
                         parts[0], parts[1], prNumber, page);
             } catch (HttpStatusCodeException e) {
@@ -177,7 +179,7 @@ public class GithubClient {
         }
     }
 
-    // PR의 변경 파일 전체를 페이지 단위로 조회 - 한 페이지(100개)만 보면 그 뒤 파일의 patch가 누락된다
+    // PR의 변경 파일 전체를 페이지 단위로 조회 - 첫 페이지만 보면 그 뒤 파일의 patch가 누락된다
     public Optional<List<ChangedFile>> fetchPullFiles(String repoFullName, int prNumber) {
         if (!isEnabled()) return Optional.empty();
 
@@ -187,14 +189,14 @@ public class GithubClient {
         }
 
         List<ChangedFile> all = new java.util.ArrayList<>();
-        // 응답이 100건 미만이면 마지막 페이지
+        // 응답이 PAGE_SIZE보다 적으면 마지막 페이지
         for (int page = 1; ; page++) {
             GhPullFile[] files = fetchPullFilesPage(parts, prNumber, page);
             if (files == null) {
                 return Optional.empty(); // 조회 실패 - 부분 결과는 대상 파일 누락 여부를 알 수 없어 통째로 실패 처리
             }
             all.addAll(toChangedFiles(files));
-            if (files.length < 100) {
+            if (files.length < PAGE_SIZE) {
                 break;
             }
         }
@@ -207,7 +209,7 @@ public class GithubClient {
         for (int attempt = 1; attempt <= fetchMaxAttempts(); attempt++) {
             try {
                 GhPullFile[] files = githubRestTemplate.getForObject(
-                        "/repos/{owner}/{repo}/pulls/{number}/files?per_page=100&page={page}",
+                        "/repos/{owner}/{repo}/pulls/{number}/files?per_page=" + PAGE_SIZE + "&page={page}",
                         GhPullFile[].class,
                         parts[0], parts[1], prNumber, page);
                 return files != null ? files : new GhPullFile[0];
@@ -269,7 +271,7 @@ public class GithubClient {
 
     // --- 공개 결과 DTO ---
 
-    // 스레드 재구성에는 id/author/body/inReplyToId만 쓰이고, 위치 필드와 리뷰 id는 리뷰 단위 분석에서 CommentEvent를 만들 때 쓰인다
+    // PR 리뷰 코멘트 목록에서 가져온 코멘트 하나 - 스레드 재구성과 리뷰 단위 분석의 CommentEvent 생성에 쓰인다
     @Getter
     @Builder
     @AllArgsConstructor
@@ -290,6 +292,7 @@ public class GithubClient {
         private final String reviewState;   // 리뷰 총평(review_body)일 때만
     }
 
+    // PR 변경 파일 하나 - 분석 맥락에 넣을 파일 diff를 고르는 데 쓰인다
     @Getter
     @Builder
     @AllArgsConstructor
@@ -303,8 +306,8 @@ public class GithubClient {
 
     // --- Jackson 매핑용 GitHub 응답 DTO ---
 
+    // PR 리뷰 코멘트 목록 API 응답의 코멘트 하나
     @Getter
-    @Setter
     @NoArgsConstructor
     @AllArgsConstructor
     public static class GhComment {
@@ -331,16 +334,16 @@ public class GithubClient {
         private String subjectType;
     }
 
+    // GitHub API 응답의 작성자
     @Getter
-    @Setter
     @NoArgsConstructor
     @AllArgsConstructor
     public static class GhUser {
         private String login;
     }
 
+    // PR 조회 API 응답 - 제목, 본문, head 커밋
     @Getter
-    @Setter
     @NoArgsConstructor
     @AllArgsConstructor
     public static class GhPull {
@@ -349,17 +352,18 @@ public class GithubClient {
         private String body;
     }
 
+    // PR 조회 응답의 head 브랜치 - 커밋 SHA
     @Getter
-    @Setter
     @NoArgsConstructor
     @AllArgsConstructor
     public static class GhHead {
         private String sha;
     }
 
+    // PR 변경 파일 목록 API 응답의 파일 하나
     @Getter
-    @Setter
     @NoArgsConstructor
+    @AllArgsConstructor
     public static class GhPullFile {
         private String filename;
         private String status;

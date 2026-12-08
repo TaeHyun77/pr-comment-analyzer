@@ -3,7 +3,6 @@ package com.pr.automation.llm;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.pr.automation.config.properties.ClaudeCliProperties;
 import com.pr.automation.error.AutomationException;
-import com.pr.automation.llm.dto.ChatMessage;
 import com.pr.automation.llm.dto.LlmResponse;
 import com.pr.automation.llm.dto.LlmUsage;
 import org.junit.jupiter.api.BeforeEach;
@@ -22,7 +21,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  * 재시도 / 사용량 파싱 / 실행 커맨드 검증.
  * 실제 subprocess 대신 execute()를 오버라이드한 서브클래스를 사용.
  */
-class LlmChatClientRetryTest {
+class LlmClientRetryTest {
 
     private static final Path WORK_DIR = Paths.get(".");
 
@@ -39,7 +38,7 @@ class LlmChatClientRetryTest {
     void 정상응답은_한_번에_반환된다() {
         TestClient client = new TestClient(props(3), objectMapper, sleepCount, Arrays.asList("분석 결과입니다."));
 
-        String content = client.runAgent("지시서", "프롬프트", WORK_DIR).getMessage().getContent();
+        String content = client.runAgent("지시서", "프롬프트", WORK_DIR).getContent();
 
         assertThat(content).isEqualTo("분석 결과입니다.");
         assertThat(client.callCount).isEqualTo(1);
@@ -50,7 +49,7 @@ class LlmChatClientRetryTest {
     void 일시_오류는_재시도해서_성공한다() {
         TestClient client = new TestClient(props(3), objectMapper, sleepCount, Arrays.asList(null, null, "성공"));
 
-        String content = client.runAgent("지시서", "프롬프트", WORK_DIR).getMessage().getContent();
+        String content = client.runAgent("지시서", "프롬프트", WORK_DIR).getContent();
 
         assertThat(content).isEqualTo("성공");
         assertThat(client.callCount).isEqualTo(3);
@@ -81,7 +80,7 @@ class LlmChatClientRetryTest {
                 + "\"claude-haiku-4-5\":{\"inputTokens\":901,\"outputTokens\":9,"
                 + "\"cacheReadInputTokens\":0,\"cacheCreationInputTokens\":0}}}";
 
-        LlmUsage usage = client.extractResult(cliJson).getUsage();
+        LlmUsage usage = client.extractResult(cliJson, cliJson).getUsage();
 
         // 응답에 cost_usd 필드는 없다 - total_cost_usd를 읽어야 0이 아닌 값이 나온다
         assertThat(usage.getCostUsd()).isEqualTo(0.0758);
@@ -98,7 +97,7 @@ class LlmChatClientRetryTest {
                 + "\"usage\":{\"input_tokens\":100,\"cache_creation_input_tokens\":200,"
                 + "\"cache_read_input_tokens\":300,\"output_tokens\":5}}";
 
-        assertThat(client.extractResult(cliJson).getUsage().getTotalTokens()).isEqualTo(605L);
+        assertThat(client.extractResult(cliJson, cliJson).getUsage().getTotalTokens()).isEqualTo(605L);
     }
 
     @Test
@@ -133,7 +132,7 @@ class LlmChatClientRetryTest {
     void 타임아웃을_넘긴_프로세스는_강제_종료하고_재시도하지_않는다() {
         // 실제 subprocess로 검증 — claude 대신 오래 걸리는 sleep을 실행한다
         AtomicInteger launches = new AtomicInteger();
-        LlmChatClient client = new LlmChatClient(
+        LlmClient client = new LlmClient(
                 new ClaudeCliProperties(3, "sonnet", "high", "Read Grep Glob", 1L), objectMapper) {
             @Override
             List<String> buildNativeCommand(String systemPrompt) {
@@ -159,7 +158,7 @@ class LlmChatClientRetryTest {
         env.put("ANTHROPIC_API_KEY", "sk-ant-test");
         env.put("PATH", "/usr/bin");
 
-        LlmChatClient.removeApiBillingEnv(env);
+        LlmClient.removeApiBillingEnv(env);
 
         assertThat(env).doesNotContainKey("ANTHROPIC_API_KEY");
         // 다른 환경변수는 그대로 두어야 CLI가 정상 실행된다
@@ -173,7 +172,7 @@ class LlmChatClientRetryTest {
     }
 
     /** execute()를 오버라이드해 실제 subprocess 없이 동작. outputs에 null이면 그 순서에서 예외를 던짐. */
-    private static class TestClient extends LlmChatClient {
+    private static class TestClient extends LlmClient {
         private final List<String> outputs;
         int callCount = 0;
         private final AtomicInteger sleepCounter;
@@ -191,7 +190,7 @@ class LlmChatClientRetryTest {
             if (idx >= outputs.size() || outputs.get(idx) == null) {
                 throw new ClaudeCliException("시뮬레이션 오류 (시도 " + (idx + 1) + ")");
             }
-            return new LlmResponse(ChatMessage.assistant(outputs.get(idx)), LlmUsage.zero());
+            return new LlmResponse(outputs.get(idx), LlmUsage.zero(), 0, outputs.get(idx));
         }
 
         @Override

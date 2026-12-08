@@ -11,8 +11,8 @@ import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
 import java.util.concurrent.Executor;
 
 @Slf4j
-@Configuration
 @EnableAsync
+@Configuration
 public class AsyncConfig implements AsyncConfigurer {
     public static final String ANALYSIS_EXECUTOR = "analysisExecutor";
 

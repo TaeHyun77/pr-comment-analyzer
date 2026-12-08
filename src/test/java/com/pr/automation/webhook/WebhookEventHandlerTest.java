@@ -2,7 +2,7 @@ package com.pr.automation.webhook;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.pr.automation.analysis.comment.CommentService;
-import com.pr.automation.analysis.comment.CommentRepository;
+import com.pr.automation.analysis.comment.CommentAnalysisRepository;
 import com.pr.automation.analysis.comment.dto.CommentEvent;
 import com.pr.automation.config.properties.GithubProperties;
 import com.pr.automation.config.properties.CommentAnalyzerProperties;
@@ -29,21 +29,21 @@ class WebhookEventHandlerTest {
     private final ObjectMapper objectMapper = new ObjectMapper();
 
     private CommentService analysisService;
-    private CommentRepository commentRepository;
+    private CommentAnalysisRepository commentAnalysisRepository;
     private SlackNotifier slackNotifier;
     private WebhookEventHandler handler;
 
     @BeforeEach
     void setUp() {
         analysisService = mock(CommentService.class);
-        commentRepository = mock(CommentRepository.class);
+        commentAnalysisRepository = mock(CommentAnalysisRepository.class);
         slackNotifier = mock(SlackNotifier.class);
         handler = new WebhookEventHandler(
                 objectMapper,
                 new GithubProperties("token", "myname", "secret", Collections.singletonList("myname/myrepo"), 3, 10000),
                 new CommentAnalyzerProperties(true, true),
                 analysisService,
-                commentRepository,
+                commentAnalysisRepository,
                 slackNotifier);
     }
 
@@ -119,7 +119,7 @@ class WebhookEventHandlerTest {
                 new GithubProperties("token", "myname", "secret", Collections.singletonList("myname/myrepo"), 3, 10000),
                 new CommentAnalyzerProperties(false, true),
                 analysisService,
-                commentRepository,
+                commentAnalysisRepository,
                 slackNotifier);
         assertThat(h.extract("pull_request_review",
                 bytes(reviewPayload("myname", "myname", "User", "submitted", "commented", "총평")))).isEmpty();
@@ -219,7 +219,7 @@ class WebhookEventHandlerTest {
                 new GithubProperties("token", "myname", "secret", Collections.emptyList(), 3, 10000),
                 new CommentAnalyzerProperties(true, true),
                 analysisService,
-                commentRepository,
+                commentAnalysisRepository,
                 slackNotifier);
         assertThat(noRepos.extract("issue_comment", bytes(issueCommentPayload(true, "myname")))).isEmpty();
     }
@@ -320,7 +320,7 @@ class WebhookEventHandlerTest {
                 // 3번째 인자가 enabled(kill-switch)
                 new CommentAnalyzerProperties(true, false),
                 analysisService,
-                commentRepository,
+                commentAnalysisRepository,
                 slackNotifier);
 
         off.handle("pull_request_review", "delivery-off",
@@ -338,7 +338,7 @@ class WebhookEventHandlerTest {
 
     @Test
     void handle는_분석했던_코멘트가_삭제되면_Slack에_알리고_분석은_트리거하지_않는다() {
-        when(commentRepository.existsById(12345L)).thenReturn(true);
+        when(commentAnalysisRepository.existsById(12345L)).thenReturn(true);
 
         handler.handle("pull_request_review_comment", "delivery-del",
                 bytes(reviewCommentPayload("myname", "reviewer", "User", "deleted")));
@@ -350,7 +350,7 @@ class WebhookEventHandlerTest {
 
     @Test
     void handle는_분석한_적_없는_코멘트의_삭제는_알리지_않는다() {
-        when(commentRepository.existsById(12345L)).thenReturn(false);
+        when(commentAnalysisRepository.existsById(12345L)).thenReturn(false);
 
         handler.handle("pull_request_review_comment", "delivery-del2",
                 bytes(reviewCommentPayload("myname", "reviewer", "User", "deleted")));
@@ -365,13 +365,13 @@ class WebhookEventHandlerTest {
 
         handler.handle("pull_request_review_comment", "delivery-del3", bytes(payload));
 
-        verify(commentRepository, never()).existsById(anyLong());
+        verify(commentAnalysisRepository, never()).existsById(anyLong());
         verify(slackNotifier, never()).sendCommentDeleted(any(), anyInt(), anyLong(), any());
     }
 
     @Test
     void handle는_일반_코멘트_삭제도_issue의_PR번호로_알린다() {
-        when(commentRepository.existsById(999L)).thenReturn(true);
+        when(commentAnalysisRepository.existsById(999L)).thenReturn(true);
         String payload = issueCommentPayload(true, "myname").replace("\"created\"", "\"deleted\"");
 
         handler.handle("issue_comment", "delivery-del4", bytes(payload));

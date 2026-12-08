@@ -7,6 +7,8 @@ build/
 pr-analyzer-state.json
 pr-analyzer-state.json.tmp
 pr-analyzer-deliveries.json
+analysis-trace/
+eval/traces/
 data/
 !gradle/wrapper/gradle-wrapper.jar
 !**/src/main/**/build/

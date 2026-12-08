@@ -14,10 +14,10 @@ import javax.persistence.Table;
 import java.time.Instant;
 
 @Getter
-@Table(name = "comment_analysis")
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
+@Table(name = "comment_analysis")
 @Entity
-public class Comment {
+public class CommentAnalysis {
     @Id
     @Column(name = "comment_id")
     private Long commentId;
@@ -51,7 +51,7 @@ public class Comment {
     @Column(nullable = false)
     private Instant analyzedAt;
 
-    private Comment(CommentEvent event, CommentAnalysisResult result, Instant analyzedAt) {
+    private CommentAnalysis(CommentEvent event, CommentAnalysisResult result, Instant analyzedAt) {
         this.commentId = event.getCommentId();
         this.repoFullName = event.getRepoFullName();
         this.prNumber = event.getPrNumber();
@@ -65,7 +65,7 @@ public class Comment {
         this.analyzedAt = analyzedAt;
     }
 
-    public static Comment from(CommentEvent event, CommentAnalysisResult result, Instant analyzedAt) {
-        return new Comment(event, result, analyzedAt);
+    public static CommentAnalysis from(CommentEvent event, CommentAnalysisResult result, Instant analyzedAt) {
+        return new CommentAnalysis(event, result, analyzedAt);
     }
 }

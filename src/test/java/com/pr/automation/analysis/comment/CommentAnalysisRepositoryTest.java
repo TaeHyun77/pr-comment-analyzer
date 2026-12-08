@@ -17,10 +17,10 @@ import static org.assertj.core.api.Assertions.assertThat;
 // 운영과 동일하게 각 save가 독립 트랜잭션이 되도록 테스트 트랜잭션을 끈다
 @DataJpaTest
 @Transactional(propagation = Propagation.NOT_SUPPORTED)
-class CommentRepositoryTest {
+class CommentAnalysisRepositoryTest {
 
     @Autowired
-    private CommentRepository repository;
+    private CommentAnalysisRepository repository;
 
     @AfterEach
     void clean() {
@@ -34,9 +34,9 @@ class CommentRepositoryTest {
         CommentAnalysisResult result = new CommentAnalysisResult(
                 "요약", "현재", "제안", "현 구현 유지 권장 — 변경 비용 대비 이득이 작음", longReasoning, "답변", null);
 
-        repository.save(Comment.from(event(10L), result, Instant.now()));
+        repository.save(CommentAnalysis.from(event(10L), result, Instant.now()));
 
-        Comment saved = repository.findById(10L).orElseThrow(IllegalStateException::new);
+        CommentAnalysis saved = repository.findById(10L).orElseThrow(IllegalStateException::new);
         assertThat(saved.getRepoFullName()).isEqualTo("me/repo");
         assertThat(saved.getPrNumber()).isEqualTo(7);
         assertThat(saved.getCommentHtmlUrl()).isEqualTo("https://github.com/me/repo/pull/7#discussion_r10");
@@ -50,11 +50,11 @@ class CommentRepositoryTest {
 
     @Test
     void 같은_코멘트를_다시_저장하면_마지막_결과로_덮어쓴다() {
-        repository.save(Comment.from(event(10L), result("처음 판정"), Instant.now()));
-        repository.save(Comment.from(event(10L), result("두번째 판정"), Instant.now()));
+        repository.save(CommentAnalysis.from(event(10L), result("처음 판정"), Instant.now()));
+        repository.save(CommentAnalysis.from(event(10L), result("두번째 판정"), Instant.now()));
 
         assertThat(repository.count()).isEqualTo(1);
-        assertThat(repository.findById(10L).map(Comment::getVerdict)).contains("두번째 판정");
+        assertThat(repository.findById(10L).map(CommentAnalysis::getVerdict)).contains("두번째 판정");
     }
 
     private static CommentEvent event(long commentId) {

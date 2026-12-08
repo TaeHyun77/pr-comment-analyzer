@@ -1,4 +1,4 @@
-package com.pr.automation.analysis.comment.agent;
+package com.pr.automation.analysis.comment.analyzer;
 
 import com.pr.automation.analysis.comment.dto.CommentContext;
 import org.junit.jupiter.api.Test;

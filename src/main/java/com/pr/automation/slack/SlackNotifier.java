@@ -25,8 +25,8 @@ import java.util.Map;
 import java.util.concurrent.ThreadLocalRandom;
 
 @Slf4j
-@Component
 @RequiredArgsConstructor
+@Component
 public class SlackNotifier {
     private static final int TEXT_LIMIT = 2_900;
     private static final int HEADER_LIMIT = 150;

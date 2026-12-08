@@ -3,7 +3,7 @@ package com.pr.automation.llm;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.pr.automation.llm.dto.ChatMessage;
+import com.pr.automation.llm.dto.LlmRequest;
 import com.pr.automation.llm.dto.LlmResponse;
 import com.pr.automation.llm.dto.LlmUsage;
 import com.pr.automation.error.AutomationException;
@@ -32,9 +32,9 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
 @Slf4j
-@Component
 @RequiredArgsConstructor
-public class LlmChatClient {
+@Component
+public class LlmClient {
     private static final long INITIAL_BACKOFF_MS = 1000L;
     private static final long STREAM_DRAIN_TIMEOUT_MS = 3_000L; // 프로세스 종료 후 남은 출력을 다 읽을 때까지의 대기 상한
 
@@ -50,13 +50,22 @@ public class LlmChatClient {
     private final ObjectMapper objectMapper;
 
     public LlmResponse runAgent(String systemPrompt, String userPrompt, Path workingDir) {
+        return withRetry(() -> execute(systemPrompt, userPrompt, workingDir));
+    }
+
+    // 분석 단계마다 모델과 도구가 달라 호출 단위로 받고, 실행 기록을 남기도록 stream-json 원본을 함께 반환
+    public LlmResponse runAgent(LlmRequest request) {
+        return withRetry(() -> executeStream(request));
+    }
+
+    private <T> T withRetry(CliCall<T> call) {
         int attempt = 0;
         long backoffMillis = INITIAL_BACKOFF_MS;
         int maxAttempts = properties.getMaxAttempts();
 
         while (attempt < maxAttempts) {
             try {
-                return execute(systemPrompt, userPrompt, workingDir);
+                return call.run();
             } catch (ClaudeCliException e) {
                 backoffMillis = handleRetry(++attempt, backoffMillis, e.getMessage(), e);
             }
@@ -66,12 +75,36 @@ public class LlmChatClient {
 
     // 체크아웃 디렉터리를 작업 경로로 삼아 CLI가 직접 파일을 탐색하게 합니다.
     protected LlmResponse execute(String systemPrompt, String prompt, Path workingDir) throws ClaudeCliException {
+        String stdout = runProcess(buildNativeCommand(systemPrompt), prompt, workingDir);
+        return extractResult(stdout, stdout);
+    }
+
+    protected LlmResponse executeStream(LlmRequest request) throws ClaudeCliException {
+        String stdout = runProcess(buildStreamCommand(request), request.getUserPrompt(), request.getWorkingDir());
+        return parseStream(stdout);
+    }
+
+    // stream-json의 마지막 result 이벤트는 --output-format json의 단일 출력과 필드가 같아 기존 파싱을 그대로 쓴다
+    LlmResponse parseStream(String stdout) throws ClaudeCliException {
+        String resultLine = null;
+        for (String line : stdout.split("\n")) {
+            if (line.contains("\"type\":\"result\"")) {
+                resultLine = line;
+            }
+        }
+        if (resultLine == null) {
+            throw new ClaudeCliException("stream-json 출력에 result 이벤트 없음: " + abbreviate(stdout, 200));
+        }
+        return extractResult(resultLine, stdout);
+    }
+
+    private String runProcess(List<String> command, String prompt, Path workingDir) throws ClaudeCliException {
         Path tempFile = null;
         try {
             tempFile = Files.createTempFile("pr-analyzer-", ".txt");
             Files.write(tempFile, prompt.getBytes(StandardCharsets.UTF_8));
 
-            ProcessBuilder pb = new ProcessBuilder(buildNativeCommand(systemPrompt));
+            ProcessBuilder pb = new ProcessBuilder(command);
             pb.directory(workingDir.toFile());
             pb.redirectInput(tempFile.toFile());
             removeApiBillingEnv(pb.environment());
@@ -92,7 +125,9 @@ public class LlmChatClient {
             Thread stderrReader = new Thread(() -> {
                 try {
                     readStream(process.getErrorStream());
-                } catch (IOException ignored) {}
+                } catch (IOException ignored) {
+                    // stderr는 파이프 버퍼가 차서 프로세스가 멈추지 않도록 비우기만 하므로 읽기 실패는 무시한다
+                }
             }, "claude-stderr");
 
             // 강제 종료 후에도 남은 자식 프로세스가 파이프를 쥐고 있으면 리더가 끝나지 않으므로 JVM 종료를 막지 않게 함
@@ -111,7 +146,8 @@ public class LlmChatClient {
             stderrReader.join(STREAM_DRAIN_TIMEOUT_MS);
 
             if (stdoutErrorRef.get() != null) {
-                throw new ClaudeCliException("stdout 읽기 실패: " + stdoutErrorRef.get().getMessage(), stdoutErrorRef.get());
+                throw new ClaudeCliException("stdout 읽기 실패: " + stdoutErrorRef.get().getMessage(),
+                        stdoutErrorRef.get());
             }
             if (stdoutReader.isAlive()) {
                 throw new ClaudeCliException("프로세스 종료 후에도 stdout 읽기가 끝나지 않음");
@@ -125,16 +161,22 @@ public class LlmChatClient {
                 throw new ClaudeCliException("claude 종료 코드=" + exitCode);
             }
 
-            return extractResult(stdout);
+            return stdout;
 
         } catch (ClaudeCliException e) {
             throw e;
         } catch (IOException | InterruptedException e) {
-            if (e instanceof InterruptedException) Thread.currentThread().interrupt();
+            if (e instanceof InterruptedException) {
+                Thread.currentThread().interrupt();
+            }
             throw new ClaudeCliException("subprocess 실행 실패: " + e.getMessage(), e);
         } finally {
             if (tempFile != null) {
-                try { Files.deleteIfExists(tempFile); } catch (IOException ignored) {}
+                try {
+                    Files.deleteIfExists(tempFile);
+                } catch (IOException ignored) {
+                    // 임시 prompt 파일 삭제 실패는 분석 결과에 영향이 없어 무시한다
+                }
             }
         }
     }
@@ -157,20 +199,36 @@ public class LlmChatClient {
         return command;
     }
 
-    LlmResponse extractResult(String stdout) throws ClaudeCliException {
+    List<String> buildStreamCommand(LlmRequest request) {
+        List<String> command = new ArrayList<>(Arrays.asList(
+                "claude", "-p", "--output-format", "stream-json", "--verbose",
+                "--model", request.getModel(),
+                "--effort", request.getEffort(),
+                "--tools", request.getTools() == null ? "" : request.getTools()));
+        command.addAll(NATIVE_ISOLATION_FLAGS);
+        command.add("--system-prompt");
+        command.add(StringUtils.hasText(request.getSystemPrompt())
+                ? request.getSystemPrompt()
+                : FALLBACK_SYSTEM_PROMPT);
+        return command;
+    }
+
+    // resultJson은 --output-format json의 단일 출력 또는 stream-json의 result 이벤트, rawOutput은 실행 기록용 원본 전체
+    LlmResponse extractResult(String resultJson, String rawOutput) throws ClaudeCliException {
         try {
-            JsonNode node = objectMapper.readTree(stdout);
+            JsonNode node = objectMapper.readTree(resultJson);
             if (node.has("is_error") && node.get("is_error").asBoolean()) {
                 String msg = node.has("result") ? node.get("result").asText() : "알 수 없음";
                 throw new ClaudeCliException("claude 오류 응답: " + msg);
             }
             if (node.has("result")) {
-                return new LlmResponse(ChatMessage.assistant(node.get("result").asText()), toUsage(node));
+                return new LlmResponse(node.get("result").asText(), toUsage(node), node.path("num_turns").asInt(0),
+                        rawOutput);
             }
-            throw new ClaudeCliException("claude 응답에 result 없음: " + abbreviate(stdout, 200));
+            throw new ClaudeCliException("claude 응답에 result 없음: " + abbreviate(resultJson, 200));
         } catch (JsonProcessingException e) {
-            log.warn("claude 출력 JSON 파싱 실패, raw 출력 사용. 출력={}", abbreviate(stdout, 200));
-            return new LlmResponse(ChatMessage.assistant(stdout), LlmUsage.zero());
+            log.warn("claude 출력 JSON 파싱 실패, raw 출력 사용. 출력={}", abbreviate(resultJson, 200));
+            return new LlmResponse(resultJson, LlmUsage.zero(), 0, rawOutput);
         }
     }
 
@@ -240,13 +298,25 @@ public class LlmChatClient {
     }
 
     private static String abbreviate(String s, int max) {
-        if (s == null) return "(없음)";
+        if (s == null) {
+            return "(없음)";
+        }
         return s.length() <= max ? s : s.substring(0, max - 1) + "…";
+    }
+
+    @FunctionalInterface
+    private interface CliCall<T> {
+        T run() throws ClaudeCliException;
     }
 
     // 서브프로세스 실행 실패를 나타내는 내부 예외
     static class ClaudeCliException extends Exception {
-        ClaudeCliException(String message) { super(message); }
-        ClaudeCliException(String message, Throwable cause) { super(message, cause); }
+        ClaudeCliException(String message) {
+            super(message);
+        }
+
+        ClaudeCliException(String message, Throwable cause) {
+            super(message, cause);
+        }
     }
 }

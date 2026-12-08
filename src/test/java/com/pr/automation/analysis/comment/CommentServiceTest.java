@@ -1,6 +1,6 @@
 package com.pr.automation.analysis.comment;
 
-import com.pr.automation.analysis.comment.agent.CommentAnalyzer;
+import com.pr.automation.analysis.comment.analyzer.CommentAnalyzer;
 import com.pr.automation.analysis.comment.dto.CommentAnalysisResult;
 import com.pr.automation.analysis.comment.dto.CommentContext;
 import com.pr.automation.analysis.comment.dto.CommentEvent;
@@ -38,7 +38,7 @@ class CommentServiceTest {
     private GithubClient githubClient;
     private CommentAnalyzer analysisAgent;
     private SlackNotifier slackNotifier;
-    private CommentRepository commentRepository;
+    private CommentAnalysisRepository commentAnalysisRepository;
     private com.pr.automation.github.RepoCheckoutFactory checkoutFactory;
     private CommentService service;
 
@@ -63,7 +63,7 @@ class CommentServiceTest {
         githubClient = mock(GithubClient.class);
         analysisAgent = mock(CommentAnalyzer.class);
         slackNotifier = mock(SlackNotifier.class);
-        commentRepository = mock(CommentRepository.class);
+        commentAnalysisRepository = mock(CommentAnalysisRepository.class);
         checkoutFactory = mock(com.pr.automation.github.RepoCheckoutFactory.class);
         // 체크아웃은 실제 git을 타므로 목으로 대체한다 — 이 테스트가 검증할 것은 분석 흐름이다
         com.pr.automation.github.RepoCheckout checkout = mock(com.pr.automation.github.RepoCheckout.class);
@@ -71,7 +71,7 @@ class CommentServiceTest {
         when(checkoutFactory.checkout(any(), any())).thenReturn(checkout);
         when(githubClient.isEnabled()).thenReturn(true);
         service = new CommentService(githubClient, analysisAgent,
-                slackNotifier, commentRepository, checkoutFactory);
+                slackNotifier, commentAnalysisRepository, checkoutFactory);
     }
 
     @Test
@@ -81,8 +81,8 @@ class CommentServiceTest {
 
         service.analyzeAsync(EVENT);
 
-        InOrder order = inOrder(commentRepository, slackNotifier);
-        order.verify(commentRepository).save(argThat(c -> c.getCommentId() == 555L
+        InOrder order = inOrder(commentAnalysisRepository, slackNotifier);
+        order.verify(commentAnalysisRepository).save(argThat(c -> c.getCommentId() == 555L
                 && "현 구현 유지 권장".equals(c.getVerdict())
                 && "me/repo".equals(c.getRepoFullName())
                 && c.getPrNumber() == 7));
@@ -92,13 +92,13 @@ class CommentServiceTest {
 
     @Test
     void 이미_분석한_코멘트는_다시_분석하지_않는다() {
-        when(commentRepository.existsById(555L)).thenReturn(true);
+        when(commentAnalysisRepository.existsById(555L)).thenReturn(true);
 
         service.analyzeAsync(EVENT);
 
         verify(checkoutFactory, never()).checkout(any(), any());
         verify(analysisAgent, never()).analyze(any(), any());
-        verify(commentRepository, never()).save(any());
+        verify(commentAnalysisRepository, never()).save(any());
         verify(slackNotifier, never()).send(any(), any());
         verify(slackNotifier, never()).sendFailure(any(), any());
     }
@@ -106,7 +106,7 @@ class CommentServiceTest {
     @Test
     void 중복_여부_확인이_DB_오류로_실패해도_분석은_진행된다() {
         CommentAnalysisResult result = new CommentAnalysisResult("요약", "현재", "제안", "현 구현 유지 권장", "근거", "답변", null);
-        when(commentRepository.existsById(555L)).thenThrow(new DataAccessResourceFailureException("db down"));
+        when(commentAnalysisRepository.existsById(555L)).thenThrow(new DataAccessResourceFailureException("db down"));
         when(analysisAgent.analyze(any(CommentContext.class), any())).thenReturn(result);
 
         service.analyzeAsync(EVENT);
@@ -123,7 +123,7 @@ class CommentServiceTest {
 
         service.analyzeAsync(EVENT);
 
-        verify(commentRepository).save(argThat(c -> c.getCommentId() == 555L));
+        verify(commentAnalysisRepository).save(argThat(c -> c.getCommentId() == 555L));
         // Slack이 죽어서 난 실패이므로 Slack으로 실패를 알리지 않는다 (로그만)
         verify(slackNotifier, never()).sendFailure(any(), any());
     }
@@ -132,7 +132,7 @@ class CommentServiceTest {
     void DB_저장이_실패해도_Slack은_전송된다() {
         CommentAnalysisResult result = new CommentAnalysisResult("요약", "현재", "제안", "현 구현 유지 권장", "근거", "답변", null);
         when(analysisAgent.analyze(any(CommentContext.class), any())).thenReturn(result);
-        when(commentRepository.save(any())).thenThrow(new DataAccessResourceFailureException("db down"));
+        when(commentAnalysisRepository.save(any())).thenThrow(new DataAccessResourceFailureException("db down"));
 
         service.analyzeAsync(EVENT);
 
@@ -148,7 +148,7 @@ class CommentServiceTest {
 
         verify(slackNotifier).sendFailure(EVENT, boom);
         verify(slackNotifier, never()).send(any(), any());
-        verify(commentRepository, never()).save(any());
+        verify(commentAnalysisRepository, never()).save(any());
     }
 
     @Test
@@ -180,7 +180,7 @@ class CommentServiceTest {
         verify(analysisAgent).analyze(captor.capture(), any());
         assertThat(captor.getValue().getFilePatch()).isNull();
         verify(slackNotifier).send(eq(EVENT), eq(result));
-        verify(commentRepository).save(argThat(c -> c.getCommentId() == 555L));
+        verify(commentAnalysisRepository).save(argThat(c -> c.getCommentId() == 555L));
     }
 
     @Test
@@ -196,7 +196,7 @@ class CommentServiceTest {
         verify(analysisAgent).analyze(captor.capture(), any());
         assertThat(captor.getValue().getFilePatch()).isNull();
         verify(slackNotifier).send(eq(EVENT), eq(result));
-        verify(commentRepository).save(argThat(c -> c.getCommentId() == 555L));
+        verify(commentAnalysisRepository).save(argThat(c -> c.getCommentId() == 555L));
     }
 
     @Test
@@ -245,7 +245,7 @@ class CommentServiceTest {
         service.analyzeAsync(issue);
 
         verify(githubClient, never()).fetchPullFiles(anyString(), anyInt());
-        verify(commentRepository).save(argThat(c -> c.getCommentId() == 559L));
+        verify(commentAnalysisRepository).save(argThat(c -> c.getCommentId() == 559L));
     }
 
     @Test
@@ -270,7 +270,7 @@ class CommentServiceTest {
 
         verify(analysisAgent).analyze(any(CommentContext.class), any());
         verify(slackNotifier).send(eq(issue), eq(result));
-        verify(commentRepository).save(argThat(c -> c.getCommentId() == 556L));
+        verify(commentAnalysisRepository).save(argThat(c -> c.getCommentId() == 556L));
     }
 
     @Test
@@ -293,7 +293,7 @@ class CommentServiceTest {
 
         verify(slackNotifier).sendFailure(eq(issue), any());
         verify(analysisAgent, never()).analyze(any(), any());
-        verify(commentRepository, never()).save(any());
+        verify(commentAnalysisRepository, never()).save(any());
     }
 
     // ---- 리뷰 단위 묶음 분석 ----
@@ -351,7 +351,7 @@ class CommentServiceTest {
         verify(analysisAgent, never()).analyze(any(), any());
         // 체크아웃도 묶음당 1회
         verify(checkoutFactory, times(1)).checkout(any(), any());
-        verify(commentRepository, times(3)).save(any());
+        verify(commentAnalysisRepository, times(3)).save(any());
         verify(slackNotifier, times(3)).send(any(), any());
     }
 
@@ -368,7 +368,7 @@ class CommentServiceTest {
         assertThat(captor.getValue().getCommentId()).isEqualTo(701L);
         assertThat(captor.getValue().getEventType()).isEqualTo(CommentEvent.TYPE_REVIEW_COMMENT);
         verify(analysisAgent, never()).analyzeBatch(any(), any());
-        verify(commentRepository).save(argThat(c -> c.getCommentId() == 701L));
+        verify(commentAnalysisRepository).save(argThat(c -> c.getCommentId() == 701L));
     }
 
     @Test
@@ -406,8 +406,8 @@ class CommentServiceTest {
 
         service.analyzeReviewAsync(reviewWithoutBody());
 
-        verify(commentRepository).save(argThat(c -> c.getCommentId() == 701L));
-        verify(commentRepository, never()).save(argThat(c -> c.getCommentId() == 702L));
+        verify(commentAnalysisRepository).save(argThat(c -> c.getCommentId() == 701L));
+        verify(commentAnalysisRepository, never()).save(argThat(c -> c.getCommentId() == 702L));
         // 저장하지 않았으므로 재전송하면 702만 다시 분석된다
         verify(slackNotifier).sendFailure(argThat(e -> e.getCommentId() == 702L), any());
     }
@@ -421,14 +421,14 @@ class CommentServiceTest {
         service.analyzeReviewAsync(reviewWithoutBody());
 
         verify(slackNotifier, times(2)).sendFailure(any(), any());
-        verify(commentRepository, never()).save(any());
+        verify(commentAnalysisRepository, never()).save(any());
     }
 
     @Test
     void 이미_분석한_코멘트는_묶음에서_빠진다() {
         when(githubClient.fetchPullReviewComments("me/repo", 7)).thenReturn(Optional.of(Arrays.asList(
                 inline(701L, REVIEW_ID), inline(702L, REVIEW_ID), inline(703L, REVIEW_ID))));
-        when(commentRepository.existsById(701L)).thenReturn(true);
+        when(commentAnalysisRepository.existsById(701L)).thenReturn(true);
         when(analysisAgent.analyzeBatch(any(), any())).thenReturn(new HashMap<>());
 
         service.analyzeReviewAsync(reviewWithoutBody());
@@ -516,7 +516,8 @@ class CommentServiceTest {
 
         service.analyzeAsync(EVENT);
 
-        verify(commentRepository).save(argThat(c -> c.getCommentId() == 555L && c.getVerdict().startsWith("분석 생략")));
+        verify(commentAnalysisRepository).save(argThat(c -> c.getCommentId() == 555L
+                && c.getVerdict().startsWith("분석 생략")));
         verify(slackNotifier).send(EVENT, skipped);
     }
 }

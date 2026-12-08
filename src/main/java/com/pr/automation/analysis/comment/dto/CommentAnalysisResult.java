@@ -8,16 +8,16 @@ import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
-import lombok.Setter;
 
-// 에이전트가 마지막에 출력한 결과 JSON을 파싱해 담는 DTO
+import java.util.List;
+
+// 에이전트가 출력한 분석 결과 JSON을 파싱하여 담는 DTO
 @Getter
-@Builder
+@Builder(toBuilder = true)
+@JsonIgnoreProperties(ignoreUnknown = true)
 @NoArgsConstructor
 @AllArgsConstructor
-@JsonIgnoreProperties(ignoreUnknown = true)
 public class CommentAnalysisResult {
-    // 질문이나 주장이 없는 코멘트(감사, 동의 등)에 LLM이 내리는 판정 - 코드 탐색 없이 끝나며 Slack도 짧게 보낸다
     public static final String VERDICT_SKIPPED = "분석 생략";
 
     @JsonProperty("comment_summary")
@@ -36,7 +36,21 @@ public class CommentAnalysisResult {
     @JsonProperty("suggested_reply")
     private String suggestedReply; // 리뷰어 코멘트에 달 답변 초안
 
-    @Setter private LlmUsage usage;
+    // 이하 분석 과정의 부가 정보 - 저장·알림은 아직 위 6개 필드만 쓴다
+    private String intent; // 코멘트 의도 - 버그 / 성능 / 설계 / 스타일
+
+    private List<AnalysisClaim> claims; // 인용 검사를 통과한 근거만 남긴 주장 목록
+
+    @JsonProperty("citation_check")
+    private AnalysisCitationCheck citationCheck;
+
+    private LlmUsage usage;
+
+    public CommentAnalysisResult(String commentSummary, String currentApproach, String suggestedApproach,
+                                 String verdict, String reasoning, String suggestedReply, LlmUsage usage) {
+        this(commentSummary, currentApproach, suggestedApproach, verdict, reasoning, suggestedReply,
+                null, null, null, usage);
+    }
 
     @JsonIgnore
     public boolean isSkipped() {

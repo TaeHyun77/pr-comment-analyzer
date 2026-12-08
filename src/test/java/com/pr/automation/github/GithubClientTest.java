@@ -51,12 +51,7 @@ class GithubClientTest {
 
     @Test
     void fetchPullFiles_정상조회는_변경파일_리스트를_반환한다() {
-        GithubClient.GhPullFile f = new GithubClient.GhPullFile();
-        f.setFilename("src/Foo.java");
-        f.setStatus("modified");
-        f.setPatch("@@ -1 +1 @@\n+x");
-        f.setAdditions(2);
-        f.setDeletions(1);
+        GithubClient.GhPullFile f = new GithubClient.GhPullFile("src/Foo.java", "modified", "@@ -1 +1 @@\n+x", 2, 1);
         when(rt.getForObject(eq(PULL_FILES_URL), eq(GithubClient.GhPullFile[].class), eq("me"), eq("repo"), eq(7), eq(1)))
                 .thenReturn(new GithubClient.GhPullFile[] {f});
 
@@ -119,12 +114,10 @@ class GithubClientTest {
     void fetchPullFiles_100개를_넘으면_다음_페이지까지_모두_조회한다() {
         GithubClient.GhPullFile[] firstPage = new GithubClient.GhPullFile[100];
         for (int i = 0; i < 100; i++) {
-            firstPage[i] = new GithubClient.GhPullFile();
-            firstPage[i].setFilename("src/F" + i + ".java");
+            firstPage[i] = new GithubClient.GhPullFile("src/F" + i + ".java", null, null, null, null);
         }
-        GithubClient.GhPullFile last = new GithubClient.GhPullFile();
-        last.setFilename("src/Last.java");
-        last.setPatch("@@ -1 +1 @@\n+z");
+        GithubClient.GhPullFile last =
+                new GithubClient.GhPullFile("src/Last.java", null, "@@ -1 +1 @@\n+z", null, null);
         when(rt.getForObject(eq(PULL_FILES_URL), eq(GithubClient.GhPullFile[].class), eq("me"), eq("repo"), eq(7), eq(1)))
                 .thenReturn(firstPage);
         when(rt.getForObject(eq(PULL_FILES_URL), eq(GithubClient.GhPullFile[].class), eq("me"), eq("repo"), eq(7), eq(2)))

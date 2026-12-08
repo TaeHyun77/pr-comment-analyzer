@@ -8,8 +8,8 @@ import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RestController;
 
 // GitHub 웹훅 수신 엔드포인트, 분석은 비동기로 처리
-@RestController
 @RequiredArgsConstructor
+@RestController
 public class GithubWebhookController {
     private final GithubWebhookVerifier verifier;
     private final WebhookEventHandler webhookEventHandler;

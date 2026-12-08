@@ -7,9 +7,9 @@ import org.springframework.boot.context.properties.ConstructorBinding;
 
 // Slack Incoming Webhook 설정, enabled=false면 전송을 생략하고 분석 결과를 로그에만 남김
 @Getter
-@AllArgsConstructor
 @ConstructorBinding
 @ConfigurationProperties("slack")
+@AllArgsConstructor
 public class SlackProperties {
     private final boolean enabled;
     private final String webhookUrl;

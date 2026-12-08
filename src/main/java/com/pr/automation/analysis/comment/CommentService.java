@@ -1,6 +1,6 @@
 package com.pr.automation.analysis.comment;
 
-import com.pr.automation.analysis.comment.agent.CommentAnalyzer;
+import com.pr.automation.analysis.comment.analyzer.CommentAnalyzer;
 import com.pr.automation.analysis.comment.dto.CommentAnalysisResult;
 import com.pr.automation.analysis.comment.dto.CommentContext;
 import com.pr.automation.analysis.comment.dto.CommentEvent;
@@ -27,15 +27,15 @@ import java.util.Map;
 import java.util.stream.Collectors;
 
 @Slf4j
-@Service
 @RequiredArgsConstructor
+@Service
 public class CommentService {
     static final int MAX_BATCH_SIZE = 10;
 
     private final GithubClient githubClient;
     private final CommentAnalyzer analysisAgent;
     private final SlackNotifier slackNotifier;
-    private final CommentRepository commentRepository;
+    private final CommentAnalysisRepository commentAnalysisRepository;
     private final RepoCheckoutFactory repoCheckoutFactory;
 
     @Async(AsyncConfig.ANALYSIS_EXECUTOR)
@@ -64,9 +64,9 @@ public class CommentService {
             return;
         }
 
-        // 1건이면 묶을 이점이 없으므로 검증된 단건 경로를 그대로 쓴다 (단일 코멘트, 답글, 총평만 있는 리뷰)
+        // 1건이면 묶을 이점이 없으므로 단건 경로를 그대로 쓴다 (단일 코멘트, 답글, 총평만 있는 리뷰)
         if (targets.size() == 1) {
-            analyzeOne(targets.get(0));
+            targets.forEach(this::analyzeOne);
             return;
         }
         for (int from = 0; from < targets.size(); from += MAX_BATCH_SIZE) {
@@ -179,7 +179,7 @@ public class CommentService {
     // DB 장애로 확인할 수 없으면 분석을 진행 - 결과 저장 실패를 허용하는 saveResult와 같은 기준으로, 중복 위험보다 분석 누락을 더 피한다
     private boolean isAlreadyAnalyzed(CommentEvent event) {
         try {
-            boolean analyzed = commentRepository.existsById(event.getCommentId());
+            boolean analyzed = commentAnalysisRepository.existsById(event.getCommentId());
             if (analyzed) {
                 log.info("이미 분석한 코멘트, 건너뜀: {} #{} comment={}", event.getRepoFullName(), event.getPrNumber(), event.getCommentId());
             }
@@ -192,7 +192,7 @@ public class CommentService {
 
     private void saveResult(CommentEvent event, CommentAnalysisResult result) {
         try {
-            commentRepository.save(Comment.from(event, result, Instant.now()));
+            commentAnalysisRepository.save(CommentAnalysis.from(event, result, Instant.now()));
         } catch (DataAccessException e) {
             log.error("분석 결과 저장 실패: {} #{} comment={}", event.getRepoFullName(), event.getPrNumber(), event.getCommentId(), e);
         }
@@ -222,8 +222,8 @@ public class CommentService {
         return headSha;
     }
 
-    // CommentEvent를 CommentContext로 변환
-    private CommentContext buildContext(CommentEvent e) {
+    // CommentEvent를 CommentContext로 변환 - 평가 재실행 테스트가 운영과 같은 맥락 생성 경로를 쓰도록 패키지 범위로 둔다
+    CommentContext buildContext(CommentEvent e) {
         List<String> parents = buildParentThread(e);
 
         return CommentContext.builder()

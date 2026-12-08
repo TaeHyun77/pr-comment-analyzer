@@ -4,13 +4,11 @@ import com.fasterxml.jackson.annotation.JsonProperty;
 import lombok.AllArgsConstructor;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
-import lombok.Setter;
 
 import java.util.Map;
 
 // GitHub 웹훅이 보내는 JSON 페이로드 원본을 매핑하는 DTO
 @Getter
-@Setter
 @NoArgsConstructor
 @AllArgsConstructor
 public class WebhookPayload {
@@ -28,8 +26,8 @@ public class WebhookPayload {
 
     private Repository repository;
 
+    // pull_request_review 이벤트의 리뷰 - 리뷰 총평 본문과 승인·변경 요청 상태
     @Getter
-    @Setter
     @NoArgsConstructor
     @AllArgsConstructor
     public static class Review {
@@ -42,8 +40,8 @@ public class WebhookPayload {
         private String htmlUrl;
     }
 
+    // 리뷰 코멘트·이슈 코멘트 이벤트의 코멘트 - 본문, 작성자, 코드 위치
     @Getter
-    @Setter
     @NoArgsConstructor
     @AllArgsConstructor
     public static class Comment {
@@ -72,8 +70,8 @@ public class WebhookPayload {
         private Long inReplyToId;
     }
 
+    // 코멘트가 달린 PR - 번호, 제목, 본문, 작성자, head 커밋
     @Getter
-    @Setter
     @NoArgsConstructor
     @AllArgsConstructor
     public static class PullRequest {
@@ -89,8 +87,8 @@ public class WebhookPayload {
         private String htmlUrl;
     }
 
+    // PR head 브랜치 - 체크아웃할 커밋 SHA
     @Getter
-    @Setter
     @NoArgsConstructor
     @AllArgsConstructor
     public static class Head {
@@ -98,8 +96,8 @@ public class WebhookPayload {
         private String ref;
     }
 
+    // issue_comment 이벤트의 이슈 - pull_request 필드로 PR 코멘트인지 구분
     @Getter
-    @Setter
     @NoArgsConstructor
     @AllArgsConstructor
     public static class Issue {
@@ -112,8 +110,8 @@ public class WebhookPayload {
         private Map<String, Object> pullRequest;
     }
 
+    // 이벤트가 발생한 저장소
     @Getter
-    @Setter
     @NoArgsConstructor
     @AllArgsConstructor
     public static class Repository {
@@ -124,8 +122,8 @@ public class WebhookPayload {
         private User owner;
     }
 
+    // 코멘트·리뷰·PR 작성자 - 봇 여부 판단에 type을 쓴다
     @Getter
-    @Setter
     @NoArgsConstructor
     @AllArgsConstructor
     public static class User {
